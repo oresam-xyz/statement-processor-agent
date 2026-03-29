@@ -118,21 +118,22 @@ function loadStatement(statementsDir, baseSalary, filePath) {
   const fullPath = path.resolve(statementsDir, file);
   const parsedCsv = fs.readFileSync(fullPath).toString();
 
-  const allTransactions = getFileOutput(parsedCsv);
+  const transactions = getFileOutput(parsedCsv);
+
+  // Track in ledger for cross-file dedup awareness
   const ledger = loadLedger();
-
-  const transactions = allTransactions.filter((t) => !ledger.has(txnKey(t)));
-  const dupeCount = allTransactions.length - transactions.length;
-
-  if (dupeCount > 0) {
-    process.stdout.write(`\x1b[33mSkipped ${dupeCount} duplicate transaction(s)\x1b[0m\n`);
-  }
-
-  // Add new transactions to ledger
+  let newCount = 0;
   for (const t of transactions) {
-    ledger.add(txnKey(t));
+    if (!ledger.has(txnKey(t))) {
+      ledger.add(txnKey(t));
+      newCount++;
+    }
   }
   saveLedger(ledger);
+
+  if (newCount < transactions.length) {
+    process.stdout.write(`\x1b[90m${transactions.length - newCount} transaction(s) previously seen\x1b[0m\n`);
+  }
 
   const monthStart = getMonthStart(transactions, baseSalary);
   const monthProgressPercent = progressThroughMonth(monthStart);

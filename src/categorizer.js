@@ -21,6 +21,7 @@ function loadCache(fileName) {
 }
 
 function saveCache(fileName, data) {
+  if (!data || data.length === 0) return;
   if (!fs.existsSync(CACHE_DIR)) fs.mkdirSync(CACHE_DIR, { recursive: true });
   fs.writeFileSync(getCachePath(fileName), JSON.stringify(data, null, 2));
 }
@@ -160,7 +161,18 @@ async function resolveUnknowns(transactions, categorized) {
     const items = merchantMap.get(merchant);
     const txn = transactions[items[0].index - 1];
 
-    const searchResult = await searchMerchant(txn.description);
+    let searchResult;
+    try {
+      searchResult = await searchMerchant(txn.description);
+    } catch (err) {
+      if (err.searchBlocked) {
+        process.stdout.write(
+          `\x1b[33mSearch blocked — skipping web lookups for remaining merchants.\x1b[0m\n`
+        );
+        break;
+      }
+      continue;
+    }
     if (!searchResult) continue;
 
     // Re-ask LLM with search context
@@ -229,7 +241,7 @@ function learnMapping(description, categoryName) {
 /**
  * Main categorization pipeline.
  */
-async function categorize(transactions, fileName, readline) {
+async function categorize(transactions, fileName) {
   // Check cache first
   const cached = loadCache(fileName);
   if (cached) {
@@ -287,54 +299,26 @@ async function categorize(transactions, fileName, readline) {
   // Phase 2: web search for unknowns
   const resolved = await resolveUnknowns(transactions, merged);
 
-  // Phase 3: ask user for remaining unknowns (if readline available)
+  // Phase 3: display remaining unknowns for user to reclassify later
   const unresolved = getUnresolved(transactions, resolved);
-  if (unresolved.length > 0 && readline) {
-    const categoryNames = settings.categories.map((c) => c.name);
+  if (unresolved.length > 0) {
     process.stdout.write(
       `\n\x1b[33m${unresolved.length} transaction(s) could not be confidently categorized:\x1b[0m\n`
     );
-
-    const sessionMappings = {};
     for (const item of unresolved) {
-      // Check if we already classified this description in this session
-      if (sessionMappings[item.description]) {
-        const mapped = sessionMappings[item.description];
-        resolved[item.index - 1].category = mapped;
-        resolved[item.index - 1].confidence = 1.0;
-        resolved[item.index - 1].resolvedVia = "user";
-        continue;
-      }
-
       process.stdout.write(
         `  "${item.description}" — R${Math.abs(item.amount).toFixed(2)} [currently: ${item.currentCategory}]\n`
       );
-      const answer = await new Promise((resolve) => {
-        readline.question(
-          `  Category? (${categoryNames.join("/")}) or press Enter to keep "${item.currentCategory}": `,
-          resolve
-        );
-      });
-
-      if (answer.trim()) {
-        const match = categoryNames.find(
-          (c) => c.toLowerCase() === answer.trim().toLowerCase()
-        );
-        if (match) {
-          resolved[item.index - 1].category = match;
-          resolved[item.index - 1].confidence = 1.0;
-          resolved[item.index - 1].resolvedVia = "user";
-          sessionMappings[item.description] = match;
-          learnMapping(item.description, match);
-        }
-      }
     }
+    process.stdout.write(
+      `\x1b[36mUse the "reclassify" command to update these (e.g. "move MERCHANT to CATEGORY").\x1b[0m\n`
+    );
   }
 
   // Learn high-confidence categorizations for future runs
   const validCategories = settings.categories.map((c) => c.name);
   for (const item of resolved) {
-    if (item.confidence >= 0.8 && validCategories.includes(item.category) && item.resolvedVia !== "settings") {
+    if (item.confidence >= 0.6 && validCategories.includes(item.category) && item.resolvedVia !== "settings") {
       const txn = transactions[item.index - 1];
       if (txn) learnMapping(txn.description, item.category);
     }

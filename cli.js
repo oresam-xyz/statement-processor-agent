@@ -57,7 +57,7 @@ async function recategorize() {
   const cachePath = path.join(__dirname, "processed", `${ctx.statementFile}-categories.json`);
   if (fs.existsSync(cachePath)) fs.unlinkSync(cachePath);
 
-  ctx.categorizedTransactions = await categorize(ctx.transactions, ctx.statementFile, rl);
+  ctx.categorizedTransactions = await categorize(ctx.transactions, ctx.statementFile);
   const totals = buildTotals(ctx.transactions, ctx.categorizedTransactions);
   ctx.totals = totals.map((t) => {
     const cat = settings.categories.find((c) => c.name === t.name);
@@ -82,7 +82,7 @@ async function loadNewStatement(filePath) {
     process.stdout.write(`\x1b[36mLoaded ${data.fileName} (${data.transactions.length} transactions)\x1b[0m\n`);
     process.stdout.write(`\x1b[36mCategorizing...\x1b[0m\n`);
 
-    ctx.categorizedTransactions = await categorize(ctx.transactions, ctx.statementFile, rl);
+    ctx.categorizedTransactions = await categorize(ctx.transactions, ctx.statementFile);
     const totals = buildTotals(ctx.transactions, ctx.categorizedTransactions);
     ctx.totals = totals.map((t) => {
       const cat = settings.categories.find((c) => c.name === t.name);

@@ -17,6 +17,14 @@ class Context {
     }
   }
 
+  getTransactionsWithCategories() {
+    return this.transactions.map((txn, i) => ({
+      ...txn,
+      category: this.categorizedTransactions[i]?.category || "?",
+      confidence: this.categorizedTransactions[i]?.confidence || 0,
+    }));
+  }
+
   getFinancialSummary() {
     if (!this.totals) return "No statement loaded.";
 
