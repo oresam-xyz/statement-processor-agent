@@ -36,7 +36,6 @@ INTENTS = {
 DIRECT_COMMANDS = {
     "transactions": "TRANSACTIONS",
     "list": "TRANSACTIONS",
-    "show": "TRANSACTIONS",
     "search": "SEARCH",
     "find": "SEARCH",
     "category": "CATEGORY",
@@ -105,11 +104,37 @@ def classify_intent(conn, input_text):
     return "QUESTION"
 
 
+def _infer_category_intent(input_text, conn):
+    """Detect if user is asking about a specific spending category by name."""
+    upper = input_text.upper()
+    categories = db.get_categories(conn)
+    for cat in categories:
+        if cat["name"] in upper:
+            return cat["name"]
+    return None
+
+
 def handle_query(input_text, ctx):
     direct = match_direct_command(input_text)
-    intent = direct["intent"] if direct else classify_intent(ctx.conn, input_text)
-    args = direct["args"] if direct else input_text
+
+    if direct:
+        intent = direct["intent"]
+        args = direct["args"]
+    else:
+        # Check if the user mentioned a category name before hitting the LLM
+        cat_match = _infer_category_intent(input_text, ctx.conn)
+        if cat_match:
+            intent = "CATEGORY"
+            args = cat_match
+        else:
+            intent = classify_intent(ctx.conn, input_text)
+            args = input_text
+
     ctx.add_to_history("user", input_text)
+
+    # BUDGET intent from LLM without a number in the input is a question, not a command
+    if intent == "BUDGET" and not direct and not any(c.isdigit() for c in input_text):
+        intent = "QUESTION"
 
     handlers = {
         "REPORT": lambda: generate_smart_report(ctx),
