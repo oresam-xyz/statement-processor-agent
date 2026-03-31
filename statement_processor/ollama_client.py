@@ -78,11 +78,15 @@ def _stream_response(base_url, body):
 
 
 def stream_to_stdout(conn, messages, temperature=None):
+    from rich.console import Console
+    from rich.live import Live
+    from rich.markdown import Markdown
+
     stream = chat(conn, messages, stream=True, temperature=temperature)
+    console = Console()
     full = ""
-    for chunk in stream:
-        sys.stdout.write(chunk)
-        sys.stdout.flush()
-        full += chunk
-    sys.stdout.write("\n")
+    with Live(Markdown(full), console=console, refresh_per_second=8) as live:
+        for chunk in stream:
+            full += chunk
+            live.update(Markdown(full))
     return full
