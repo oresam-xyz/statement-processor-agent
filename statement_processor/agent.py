@@ -105,7 +105,12 @@ def classify_intent(conn, input_text):
 
 
 def _infer_category_intent(input_text, conn):
-    """Detect if user is asking about a specific spending category by name."""
+    """Detect if user is asking about a specific spending category by name.
+    Only match short, direct queries — not full sentences where a category
+    name happens to appear."""
+    words = input_text.strip().split()
+    if len(words) > 4:
+        return None
     upper = input_text.upper()
     categories = db.get_categories(conn)
     for cat in categories:
@@ -132,9 +137,14 @@ def handle_query(input_text, ctx):
 
     ctx.add_to_history("user", input_text)
 
-    # BUDGET intent from LLM without a number in the input is a question, not a command
+    # BUDGET intent from LLM without a number: if we have conversation history
+    # with prior budget recommendations, extract and apply them; otherwise treat
+    # as a question so the LLM can recommend one.
     if intent == "BUDGET" and not direct and not any(c.isdigit() for c in input_text):
-        intent = "QUESTION"
+        if ctx.conversation_history:
+            intent = "APPLY_BUDGET"
+        else:
+            intent = "QUESTION"
 
     handlers = {
         "REPORT": lambda: generate_smart_report(ctx),
@@ -150,6 +160,7 @@ def handle_query(input_text, ctx):
         "TOP": lambda: show_top_expenses(ctx),
         "TIMELINE": lambda: show_timeline(ctx),
         "BUDGET": lambda: update_budget(args, ctx),
+        "APPLY_BUDGET": lambda: apply_budget_from_conversation(ctx),
         "FORECAST": lambda: generate_forecast(ctx),
         "COMPARE": lambda: compare_statements(ctx),
         "EXPORT": lambda: export_report(ctx),
@@ -196,6 +207,62 @@ All transactions by category:
     response = ollama.stream_to_stdout(ctx.conn, messages, temperature=0.5)
     ctx.add_to_history("assistant", response)
     return response
+
+
+def apply_budget_from_conversation(ctx):
+    import re, json
+
+    categories = db.get_categories(ctx.conn)
+    category_names = [c["name"] for c in categories]
+
+    messages = [
+        {
+            "role": "system",
+            "content": f"""Extract budget amounts per category from the conversation.
+Return ONLY valid JSON: a list of objects with "category" and "amount" keys.
+Example: [{{"category": "FOOD", "amount": 3000}}, {{"category": "RENT", "amount": 8800}}]
+
+Valid categories: {", ".join(category_names)}
+Only include categories where a specific Rand amount was recommended.
+Do NOT include income — only expense categories.""",
+        },
+        *ctx.conversation_history[-10:],
+        {"role": "user", "content": "Extract the recommended budget amounts from the conversation above."},
+    ]
+
+    response = ollama.chat(ctx.conn, messages, stream=False)
+    json_match = re.search(r"\[[\s\S]*\]", response)
+    if not json_match:
+        sys.stdout.write("\x1b[33mCouldn't extract budget amounts from the conversation. Try specifying amounts directly, e.g. \"budget FOOD 3000\"\x1b[0m\n")
+        return
+
+    try:
+        updates = json.loads(json_match.group(0))
+    except json.JSONDecodeError:
+        sys.stdout.write("\x1b[33mCouldn't parse budget amounts. Try specifying amounts directly, e.g. \"budget FOOD 3000\"\x1b[0m\n")
+        return
+
+    applied = []
+    for entry in updates:
+        cat_name = entry.get("category", "").upper()
+        amount = entry.get("amount")
+        if cat_name in category_names and isinstance(amount, (int, float)) and amount > 0:
+            db.update_category_budget(ctx.conn, cat_name, amount)
+            applied.append((cat_name, amount))
+
+    if not applied:
+        sys.stdout.write("\x1b[33mNo valid budget updates found in the conversation.\x1b[0m\n")
+        return
+
+    # Rebuild totals
+    categories = db.get_categories(ctx.conn)
+    totals = build_totals(ctx.transactions, ctx.categorized_transactions)
+    ctx.totals = _enrich_totals(totals, categories, ctx.month_progress_percent)
+
+    sys.stdout.write("\n\x1b[32mBudgets updated:\x1b[0m\n")
+    for cat_name, amount in applied:
+        sys.stdout.write(f"  {cat_name}: R{amount:.2f}\n")
+    sys.stdout.write("\n")
 
 
 def generate_forecast(ctx):
