@@ -10,6 +10,7 @@ from .commands import (
     show_top_expenses, show_timeline, show_unmatched,
     update_budget, add_category_cmd, export_report, _enrich_totals,
 )
+from .fuel import fuel_calculator
 
 INTENTS = {
     "REPORT": "REPORT",
@@ -31,6 +32,7 @@ INTENTS = {
     "EXPORT": "EXPORT",
     "ADDCATEGORY": "ADDCATEGORY",
     "UNMATCHED": "UNMATCHED",
+    "FUEL": "FUEL",
 }
 
 DIRECT_COMMANDS = {
@@ -48,6 +50,9 @@ DIRECT_COMMANDS = {
     "export": "EXPORT",
     "addcategory": "ADDCATEGORY",
     "unmatched": "UNMATCHED",
+    "fuel": "FUEL",
+    "petrol": "FUEL",
+    "diesel": "FUEL",
     "report": "REPORT",
     "anomalies": "ANOMALY",
     "habits": "HABITS",
@@ -89,6 +94,7 @@ def classify_intent(conn, input_text):
 - EXPORT: wants to save or export a report to a file
 - ADDCATEGORY: wants to create or add a new spending category
 - UNMATCHED: wants to see uncategorized or OTHER transactions
+- FUEL: wants to calculate fuel costs, check petrol/diesel prices, or estimate trip costs
 - HELP: asking what they can do, how to use this tool
 - LOAD: wants to load a different statement file""",
         },
@@ -166,6 +172,7 @@ def handle_query(input_text, ctx):
         "EXPORT": lambda: export_report(ctx),
         "ADDCATEGORY": lambda: add_category_cmd(args, ctx),
         "UNMATCHED": lambda: show_unmatched(ctx),
+        "FUEL": lambda: fuel_calculator(args if not direct else args, ctx),
     }
 
     handler = handlers.get(intent)
@@ -425,6 +432,7 @@ def show_help():
   \x1b[36mhabits\x1b[0m               — Analyze repeated spending patterns
   \x1b[36mforecast\x1b[0m             — Project end-of-month spending
   \x1b[36mcompare\x1b[0m              — Compare to a previous statement
+  \x1b[36mfuel [50L|200km 8.5]\x1b[0m — Fuel price checker & trip cost calculator
 
   \x1b[1mManagement\x1b[0m
   \x1b[36mbudget <cat> <amt>\x1b[0m   — Update a category budget (e.g. "budget FOOD 5000")
