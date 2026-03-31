@@ -7,6 +7,23 @@ from .parser import calculate_traffic_light
 from .reporter import build_totals
 
 
+def show_summary(ctx):
+    sys.stdout.write("\n\x1b[1m--- Budget Summary ---\x1b[0m\n\n")
+    for t in ctx.totals:
+        color = {
+            "GREEN": "\x1b[32m",
+            "ORANGE": "\x1b[33m",
+            "RED": "\x1b[31m",
+            "BILL": "\x1b[36m",
+        }.get(t.get("status"), "\x1b[90m")
+
+        budget_str = f" / R{t['budget']}" if t.get("budget") else ""
+        sys.stdout.write(
+            f"{color}  {t['name']}: R{t['spent']:.2f}{budget_str} ({t.get('status', 'N/A')})\x1b[0m\n"
+        )
+    sys.stdout.write("\n")
+
+
 def format_txn_table(items):
     if not items:
         sys.stdout.write("\x1b[90m  No transactions found.\x1b[0m\n")

@@ -47,21 +47,41 @@ def parse_csv(content):
     return output
 
 
-def get_month_start(transactions, base_salary):
-    sorted_txns = sorted(transactions, key=lambda t: t["date"], reverse=True)
-
-    salary_txn = next(
-        (t for t in sorted_txns if "SALARY" in t["description"].upper() and t["amount"] >= base_salary),
-        None,
-    )
-
-    if not salary_txn:
+def get_month_start(transactions, base_salary, month_start_day=0):
+    # If user set a fixed month start day, use it
+    if month_start_day > 0:
         if not transactions:
-            return date.today()
-        sorted_asc = sorted(transactions, key=lambda t: t["date"])
-        return sorted_asc[0]["date"]
+            today = date.today()
+        else:
+            latest = max(t["date"] for t in transactions)
+            today = latest
+        day = min(month_start_day, monthrange(today.year, today.month)[1])
+        start = date(today.year, today.month, day)
+        if start > today:
+            # Roll back to previous month
+            if today.month == 1:
+                start = date(today.year - 1, 12, min(month_start_day, 31))
+            else:
+                prev_month = today.month - 1
+                start = date(today.year, prev_month, min(month_start_day, monthrange(today.year, prev_month)[1]))
+        return start
 
-    return salary_txn["date"]
+    # Auto-detect from salary transaction
+    if base_salary > 0:
+        sorted_txns = sorted(transactions, key=lambda t: t["date"], reverse=True)
+        salary_txn = next(
+            (t for t in sorted_txns if "SALARY" in t["description"].upper() and t["amount"] >= base_salary),
+            None,
+        )
+        if salary_txn:
+            return salary_txn["date"]
+
+    # Default to 1st of the month of the latest transaction
+    if not transactions:
+        today = date.today()
+        return date(today.year, today.month, 1)
+    latest = max(t["date"] for t in transactions)
+    return date(latest.year, latest.month, 1)
 
 
 def progress_through_month(month_start):
@@ -87,7 +107,7 @@ def calculate_traffic_light(category, spent, month_progress_pct):
     return "ORANGE"
 
 
-def load_statement(conn, statements_dir, base_salary, file_path=None):
+def load_statement(conn, statements_dir, base_salary, file_path=None, month_start_day=0):
     file_name = file_path or get_most_recent_file(statements_dir)
     full_path = os.path.join(statements_dir, file_name)
 
@@ -112,7 +132,7 @@ def load_statement(conn, statements_dir, base_salary, file_path=None):
     if dup_count > 0:
         sys.stdout.write(f"\x1b[90m{dup_count} transaction(s) previously seen\x1b[0m\n")
 
-    month_start = get_month_start(transactions, base_salary)
+    month_start = get_month_start(transactions, base_salary, month_start_day)
     month_progress_pct = progress_through_month(month_start)
 
     return {

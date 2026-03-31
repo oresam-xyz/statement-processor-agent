@@ -8,25 +8,13 @@ from .categorizer import categorize
 from .reporter import build_totals
 from .agent import handle_query, show_help
 from .context import Context
-from .commands import _enrich_totals
+from .commands import _enrich_totals, show_summary
 
 STATEMENTS_DIR = Path.home() / "Downloads"
 
 
 def print_summary(ctx):
-    sys.stdout.write("\n\x1b[1m--- Budget Summary ---\x1b[0m\n\n")
-    for t in ctx.totals:
-        color = {
-            "GREEN": "\x1b[32m",
-            "ORANGE": "\x1b[33m",
-            "RED": "\x1b[31m",
-            "BILL": "\x1b[36m",
-        }.get(t.get("status"), "\x1b[90m")
-
-        budget_str = f" / R{t['budget']}" if t.get("budget") else ""
-        sys.stdout.write(
-            f"{color}  {t['name']}: R{t['spent']:.2f}{budget_str} ({t.get('status', 'N/A')})\x1b[0m\n"
-        )
+    show_summary(ctx)
 
 
 def recategorize(ctx):
@@ -52,9 +40,10 @@ def recategorize(ctx):
 
 def load_new_statement(ctx, file_path=None):
     base_salary = float(db.get_setting(ctx.conn, "base_salary", "0"))
+    month_start_day = int(db.get_setting(ctx.conn, "month_start_day", "0"))
 
     try:
-        data = load_statement(ctx.conn, str(STATEMENTS_DIR), base_salary, file_path)
+        data = load_statement(ctx.conn, str(STATEMENTS_DIR), base_salary, file_path, month_start_day)
     except FileNotFoundError as e:
         sys.stdout.write(f"\x1b[31mFailed to load statement: {e}\x1b[0m\n")
         return

@@ -9,7 +9,7 @@ from .commands import (
     list_transactions, search_transactions, show_category,
     show_top_expenses, show_timeline, show_unmatched,
     update_budget, add_category_cmd, export_report, _enrich_totals,
-    asset_handler, networth_handler, reset_handler, settings_handler,
+    asset_handler, networth_handler, reset_handler, settings_handler, show_summary,
 )
 from .fuel import fuel_calculator
 
@@ -36,6 +36,7 @@ INTENTS = {
     "FUEL": "FUEL",
     "ASSET": "ASSET",
     "NETWORTH": "NETWORTH",
+    "SUMMARY": "SUMMARY",
     "RESET": "RESET",
     "SETTINGS": "SETTINGS",
 }
@@ -66,6 +67,9 @@ DIRECT_COMMANDS = {
     "habits": "HABITS",
     "help": "HELP",
     "recategorize": "RECATEGORIZE",
+    "reclassify": "RECLASSIFY",
+    "move": "RECLASSIFY",
+    "summary": "SUMMARY",
     "reset": "RESET",
     "settings": "SETTINGS",
     "setting": "SETTINGS",
@@ -88,7 +92,8 @@ def classify_intent(conn, input_text):
             "role": "system",
             "content": """Classify the user's intent into exactly one of these categories. Respond with ONLY the category name, nothing else.
 
-- REPORT: wants a budget report, spending summary, or overview
+- SUMMARY: wants to see the budget summary, category totals, or spending overview (quick view)
+- REPORT: wants a detailed, smart, or AI-generated report with insights and analysis
 - ANOMALY: asking about suspicious, unusual, or unexpected transactions
 - HABITS: asking about repeated transactions, spending patterns, bad habits, or frequent purchases
 - QUESTION: general question about their finances, specific category, or transaction
@@ -190,6 +195,7 @@ def handle_query(input_text, ctx):
         "FUEL": lambda: fuel_calculator(args if not direct else args, ctx),
         "ASSET": lambda: asset_handler(args, ctx),
         "NETWORTH": lambda: networth_handler(ctx),
+        "SUMMARY": lambda: show_summary(ctx),
         "RESET": lambda: reset_handler(args, ctx),
         "SETTINGS": lambda: settings_handler(args, ctx),
     }
@@ -379,6 +385,7 @@ def _extract_reclassify_parts(input_text):
     import re
     # Patterns like: "move X to Y", "X should be Y", "reclassify X as Y", "X to Y", "put X in Y"
     patterns = [
+        r'(?:move|reclassify|put|change|set)\s+(?:any\s+)?(?:transactions?\s+)?in\s+(?:the\s+)?(\w+)\s+category\s+(?:to|as|into)\s+(.+)',
         r'(?:move|reclassify|put|change|set)\s+(?:any\s+)?(.+?)\s+(?:to|as|into|in|under)\s+(.+)',
         r'(.+?)\s+(?:should\s+be|belongs?\s+(?:to|in|under)|goes?\s+(?:to|in|under))\s+(.+)',
         r'(?:any\s+)?(.+?)\s+(?:to|as)\s+(.+)',
@@ -438,9 +445,16 @@ If the user mentions a category not in the list, return it exactly as they wrote
     count = 0
     desc_upper = description.upper()
     txn_ids = db.get_transaction_ids_for_statement(ctx.conn, ctx.statement_file)
+    is_category_match = desc_upper in category_names
 
     for i, txn in enumerate(ctx.transactions):
-        if desc_upper in txn["description"].upper():
+        if is_category_match:
+            match = (i < len(ctx.categorized_transactions) and
+                     ctx.categorized_transactions[i].get("category", "").upper() == desc_upper)
+        else:
+            match = desc_upper in txn["description"].upper()
+
+        if match:
             if i < len(ctx.categorized_transactions):
                 ctx.categorized_transactions[i]["category"] = upper_category
                 ctx.categorized_transactions[i]["confidence"] = 1.0
@@ -471,6 +485,7 @@ def show_help():
   \x1b[36mcategory <name>\x1b[0m      — Show breakdown of a specific category
   \x1b[36mtop\x1b[0m                  — Show top 10 biggest expenses
   \x1b[36mtimeline\x1b[0m             — Daily spending breakdown with chart
+  \x1b[36msummary\x1b[0m              — Show budget summary (category totals & status)
   \x1b[36munmatched\x1b[0m            — Show transactions categorized as OTHER
   \x1b[36mnetworth\x1b[0m             — Show total net worth
 

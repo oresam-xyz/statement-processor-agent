@@ -74,6 +74,7 @@ def init_db(conn):
             "ollama_base_url": "http://localhost:11434",
             "ollama_model": "mistral:latest",
             "ollama_temperature": "0.3",
+            "month_start_day": "0",
             "skip_key": "Ctrl+C",
         }
         for key, value in defaults.items():
