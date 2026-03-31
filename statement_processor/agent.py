@@ -9,6 +9,7 @@ from .commands import (
     list_transactions, search_transactions, show_category,
     show_top_expenses, show_timeline, show_unmatched,
     update_budget, add_category_cmd, export_report, _enrich_totals,
+    asset_handler, networth_handler,
 )
 from .fuel import fuel_calculator
 
@@ -33,6 +34,8 @@ INTENTS = {
     "ADDCATEGORY": "ADDCATEGORY",
     "UNMATCHED": "UNMATCHED",
     "FUEL": "FUEL",
+    "ASSET": "ASSET",
+    "NETWORTH": "NETWORTH",
 }
 
 DIRECT_COMMANDS = {
@@ -53,6 +56,9 @@ DIRECT_COMMANDS = {
     "fuel": "FUEL",
     "petrol": "FUEL",
     "diesel": "FUEL",
+    "assets": "ASSET",
+    "asset": "ASSET",
+    "networth": "NETWORTH",
     "report": "REPORT",
     "anomalies": "ANOMALY",
     "habits": "HABITS",
@@ -95,6 +101,8 @@ def classify_intent(conn, input_text):
 - ADDCATEGORY: wants to create or add a new spending category
 - UNMATCHED: wants to see uncategorized or OTHER transactions
 - FUEL: wants to calculate fuel costs, check petrol/diesel prices, or estimate trip costs
+- ASSET: wants to add, update, remove, or list assets/possessions/savings/investments (e.g. "I have a car worth 100k", "remove my savings account")
+- NETWORTH: wants to see total net worth, total asset value, or overall financial position
 - HELP: asking what they can do, how to use this tool
 - LOAD: wants to load a different statement file""",
         },
@@ -173,6 +181,8 @@ def handle_query(input_text, ctx):
         "ADDCATEGORY": lambda: add_category_cmd(args, ctx),
         "UNMATCHED": lambda: show_unmatched(ctx),
         "FUEL": lambda: fuel_calculator(args if not direct else args, ctx),
+        "ASSET": lambda: asset_handler(args, ctx),
+        "NETWORTH": lambda: networth_handler(ctx),
     }
 
     handler = handlers.get(intent)
@@ -425,6 +435,7 @@ def show_help():
   \x1b[36mtop\x1b[0m                  — Show top 10 biggest expenses
   \x1b[36mtimeline\x1b[0m             — Daily spending breakdown with chart
   \x1b[36munmatched\x1b[0m            — Show transactions categorized as OTHER
+  \x1b[36mnetworth\x1b[0m             — Show total net worth
 
   \x1b[1mAnalysis\x1b[0m
   \x1b[36mreport\x1b[0m               — Generate a smart budget report with insights
@@ -438,6 +449,7 @@ def show_help():
   \x1b[36mbudget <cat> <amt>\x1b[0m   — Update a category budget (e.g. "budget FOOD 5000")
   \x1b[36maddcategory <name>\x1b[0m   — Create a new category
   \x1b[36mreclassify\x1b[0m           — Move transactions to a different category
+  \x1b[36massets\x1b[0m               — View all assets and net worth
   \x1b[36mrecategorize\x1b[0m         — Re-run transaction categorization
   \x1b[36mexport\x1b[0m               — Save report to file
   \x1b[36mload <file>\x1b[0m          — Load a different statement file

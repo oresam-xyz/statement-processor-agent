@@ -41,6 +41,14 @@ CREATE TABLE IF NOT EXISTS categorizations (
     resolved_via   TEXT
 );
 
+CREATE TABLE IF NOT EXISTS assets (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL UNIQUE,
+    value       REAL NOT NULL DEFAULT 0,
+    outstanding REAL NOT NULL DEFAULT 0,
+    updated_at  TEXT NOT NULL DEFAULT (date('now'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_transactions_statement ON transactions(statement_file);
 CREATE INDEX IF NOT EXISTS idx_categorizations_category ON categorizations(category);
 """
@@ -242,3 +250,30 @@ def clear_categorizations_for_statement(conn, statement_file):
         (statement_file,),
     )
     conn.commit()
+
+
+# --- Assets ---
+
+def get_assets(conn):
+    rows = conn.execute("SELECT id, name, value, outstanding, updated_at FROM assets ORDER BY value DESC").fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_asset_by_name(conn, name):
+    row = conn.execute("SELECT id, name, value, outstanding, updated_at FROM assets WHERE UPPER(name) = UPPER(?)", (name,)).fetchone()
+    return dict(row) if row else None
+
+
+def upsert_asset(conn, name, value, outstanding=0):
+    conn.execute(
+        """INSERT INTO assets (name, value, outstanding, updated_at) VALUES (?, ?, ?, date('now'))
+           ON CONFLICT(name) DO UPDATE SET value = excluded.value, outstanding = excluded.outstanding, updated_at = date('now')""",
+        (name, value, outstanding),
+    )
+    conn.commit()
+
+
+def delete_asset(conn, name):
+    cursor = conn.execute("DELETE FROM assets WHERE UPPER(name) = UPPER(?)", (name,))
+    conn.commit()
+    return cursor.rowcount
