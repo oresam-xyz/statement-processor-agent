@@ -1,9 +1,10 @@
 # Statement Processor
 
-Interactive CLI tool for categorizing and analyzing South African bank statements using a local LLM (Ollama).
+Interactive conversational CLI for categorizing and analyzing South African bank statements using a local LLM (Ollama).
 
 ## Features
 
+- **Conversational interface** — all input is understood via LLM, no rigid command syntax required
 - Automatically loads the most recent `statement-*.csv` from `~/Downloads`
 - Categorizes transactions using Ollama (Mistral) with web search fallback
 - Learns merchant-to-category mappings over time for faster future runs
@@ -40,58 +41,37 @@ statement-processor
 statement-processor --file statement-24-257-241-3.csv
 ```
 
-### Interactive Commands
+### Conversational Interface
 
-**Viewing**
+All input is processed through the LLM — just speak naturally:
 
-| Command | Description |
+```
+> How much did I spend on food?
+> Show me my budget summary
+> Any suspicious transactions this month?
+> Based on my income and expenses, recommend a budget
+> Update the budget to use those recommendations
+> Move all HETZNER transactions to SUBSCRIPTION
+> I have a car worth 200k with 150k outstanding
+> What is my net worth?
+> Set my base salary to 35000
+> How much would 200km cost in petrol at 8.5L/100km?
+> Reset all my transactions
+> Compare to last month
+```
+
+### What You Can Ask About
+
+| Area | Examples |
 |---|---|
-| `transactions [filter]` | List transactions (e.g. `transactions food`, `transactions >500`) |
-| `search <term>` | Find transactions by description |
-| `category <name>` | Show breakdown of a specific category |
-| `summary` | Show budget summary (category totals & status) |
-| `top` | Show top 10 biggest expenses |
-| `timeline` | Daily spending breakdown with chart |
-| `unmatched` | Show transactions categorized as OTHER |
-| `networth` | Show total net worth |
+| **Viewing** | "show transactions", "search for WOOLWORTHS", "show FOOD category", "top expenses", "daily timeline", "unmatched transactions", "budget summary" |
+| **Analysis** | "give me a budget report", "any anomalies?", "spending habits", "forecast end of month", "compare to previous month", "fuel prices" |
+| **Management** | "set FOOD budget to 5000", "add a SUBSCRIPTION category", "move HETZNER to SUBSCRIPTION", "recategorize everything", "export report" |
+| **Assets** | "I have a savings account worth 80k", "update my car to 180k", "remove my old account", "show assets", "net worth" |
+| **Settings** | "show settings", "set base salary to 35000", "update month start day to 25" |
+| **Reset** | "reset transactions", "reset assets", "reset everything" |
 
-**Analysis**
-
-| Command | Description |
-|---|---|
-| `report` | Generate a budget report with insights |
-| `anomalies` | Check for suspicious or unusual transactions |
-| `habits` | Analyze repeated spending patterns |
-| `forecast` | Project end-of-month spending |
-| `compare` | Compare to a previous statement |
-| `fuel [50L\|200km 8.5]` | Fuel price checker & trip cost calculator |
-
-**Management**
-
-| Command | Description |
-|---|---|
-| `budget <cat> <amt>` | Update a category budget (e.g. `budget FOOD 5000`) |
-| `assets` | View all assets and net worth |
-| `addcategory <name>` | Create a new category |
-| `reclassify` | Move transactions to a different category (e.g. `move HETZNER to SUBSCRIPTION`) |
-| `recategorize` | Re-run transaction categorization |
-| `settings` | View all settings |
-| `settings <key> <val>` | Update a setting (e.g. `settings base_salary 35000`) |
-| `reset transactions` | Delete all transactions and categorizations |
-| `reset assets` | Delete all assets |
-| `reset everything` | Delete all data (transactions, assets, keywords) |
-| `export` | Save report to file |
-| `load <file>` | Load a different statement file |
-
-Or use natural language:
-
-- "How much did I spend on food?"
-- "Based on my income and expenses, recommend a budget"
-- "Update the budget to use those recommendations"
-- "I have a car worth 200k"
-- "Update my savings account to 80k"
-- "What is my net worth?"
-- "Move HETZNER to SUBSCRIPTION"
+Type `help` for a quick reference or `exit` to quit.
 
 ## Statement Format
 
@@ -120,19 +100,19 @@ For users with a single fixed salary, set `base_salary` and the app auto-detects
 
 Default categories: RENT, CAR INSURANCE, INTERNET, GYM, FOOD, PETROL, AIRTIME & DATA, OTHER, MASSAGE, EDUCATION, TRANSFER, INCOME, BANK FEES.
 
-Each category has a budget and discretionary flag for traffic light calculations. Categories and budgets are stored in SQLite and persist across sessions.
+Each category has a budget and discretionary flag for traffic light calculations. Categories and budgets are stored in SQLite and persist across sessions. New categories are auto-created when reclassifying transactions (e.g. "move HETZNER to SUBSCRIPTION" creates SUBSCRIPTION if it doesn't exist).
 
 ## How Categorization Works
 
 1. **Keyword match** — known merchant descriptions from learned mappings
 2. **LLM batch** — Ollama categorizes unknown transactions in chunks
 3. **Web search** — DuckDuckGo search for low-confidence merchants
-4. **Interactive** — asks you about remaining unknowns, learns your answers
+4. **Learning** — high-confidence results are saved as keywords for future runs
 
 ## Development
 
 ```bash
 pip install -e ".[test]"  # Install with test dependencies
-pytest                    # Run all 107 tests
+pytest                    # Run all tests
 pytest -v                 # Verbose output
 ```
