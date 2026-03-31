@@ -50,50 +50,6 @@ INTENTS = {
     "SETTINGS": "SETTINGS",
 }
 
-DIRECT_COMMANDS = {
-    "transactions": "TRANSACTIONS",
-    "list": "TRANSACTIONS",
-    "search": "SEARCH",
-    "find": "SEARCH",
-    "category": "CATEGORY",
-    "cat": "CATEGORY",
-    "top": "TOP",
-    "timeline": "TIMELINE",
-    "budget": "BUDGET",
-    "forecast": "FORECAST",
-    "compare": "COMPARE",
-    "export": "EXPORT",
-    "addcategory": "ADDCATEGORY",
-    "unmatched": "UNMATCHED",
-    "fuel": "FUEL",
-    "petrol": "FUEL",
-    "diesel": "FUEL",
-    "assets": "ASSET",
-    "asset": "ASSET",
-    "networth": "NETWORTH",
-    "report": "REPORT",
-    "anomalies": "ANOMALY",
-    "habits": "HABITS",
-    "help": "HELP",
-    "recategorize": "RECATEGORIZE",
-    "reclassify": "RECLASSIFY",
-    "move": "RECLASSIFY",
-    "summary": "SUMMARY",
-    "reset": "RESET",
-    "settings": "SETTINGS",
-    "setting": "SETTINGS",
-}
-
-
-def match_direct_command(input_text):
-    parts = input_text.strip().split(None, 1)
-    cmd = parts[0].lower()
-    args = parts[1] if len(parts) > 1 else ""
-
-    if cmd in DIRECT_COMMANDS:
-        return {"intent": DIRECT_COMMANDS[cmd], "args": args}
-    return None
-
 
 def classify_intent(conn, input_text):
     messages = [
@@ -153,23 +109,19 @@ def _infer_category_intent(input_text, conn):
 
 
 def handle_query(input_text, ctx):
-    direct = match_direct_command(input_text)
-
-    if direct:
-        intent = direct["intent"]
-        args = direct["args"]
+    # Check if the user mentioned a category name directly
+    cat_match = _infer_category_intent(input_text, ctx.conn)
+    if cat_match:
+        intent = "CATEGORY"
+        args = cat_match
     else:
-        cat_match = _infer_category_intent(input_text, ctx.conn)
-        if cat_match:
-            intent = "CATEGORY"
-            args = cat_match
-        else:
-            intent = classify_intent(ctx.conn, input_text)
-            args = input_text
+        intent = classify_intent(ctx.conn, input_text)
+        args = input_text
 
     ctx.add_to_history("user", input_text)
 
-    if intent == "BUDGET" and not direct and not any(c.isdigit() for c in input_text):
+    # BUDGET without a number: apply from conversation or treat as question
+    if intent == "BUDGET" and not any(c.isdigit() for c in input_text):
         if ctx.conversation_history:
             intent = "APPLY_BUDGET"
         else:

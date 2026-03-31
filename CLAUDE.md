@@ -33,14 +33,15 @@ Python CLI tool that categorizes South African bank statements using a local LLM
 
 ### Intent Routing (agent.py)
 
-All user input flows through `handle_query()`:
-- `DIRECT_COMMANDS` dict maps single-word commands (e.g. "budget", "fuel") to intents
-- `_infer_category_intent()` catches short queries mentioning a category name
-- `classify_intent()` uses LLM for natural language classification
+All user input flows through `handle_query()` and is classified by the LLM:
+- `_infer_category_intent()` catches short queries mentioning a category name (max 4 words)
+- `classify_intent()` uses LLM for natural language classification into ~25 intents
 - `handlers` dict maps intents to lambda functions
 - Special returns `ACTION_RECATEGORIZE` and `ACTION_LOAD` are handled by cli.py
 
-To add a new command: add to `INTENTS`, `DIRECT_COMMANDS`, `classify_intent` prompt, `handlers` dict in agent.py, `show_help()`, implement the handler in the appropriate module, and import it.
+There are no deterministic command shortcuts — all input goes through the LLM to preserve the conversational experience.
+
+To add a new command: add to `INTENTS`, `classify_intent` prompt, `handlers` dict in agent.py, `show_help()`, implement the handler in the appropriate module, and import it.
 
 ### Conversational Actions
 
