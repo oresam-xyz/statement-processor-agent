@@ -4,6 +4,8 @@ import json
 from datetime import date, timedelta
 import httpx
 from . import db
+from .formatting import BOLD, CYAN, GRAY, RED, YELLOW, RESET
+from .constants import DEFAULT_FUEL_CONSUMPTION
 
 
 CACHE_KEY_PRICES = "fuel_prices"
@@ -81,7 +83,7 @@ def get_fuel_prices(conn):
         if date.today() - last_check < timedelta(days=REFRESH_DAYS):
             return json.loads(cached_prices)
 
-    sys.stdout.write("\x1b[90mFetching latest SA fuel prices...\x1b[0m\n")
+    sys.stdout.write(f"{GRAY}Fetching latest SA fuel prices...{RESET}\n")
     prices = _fetch_fuel_prices()
 
     if prices:
@@ -91,7 +93,7 @@ def get_fuel_prices(conn):
 
     # If fetch failed but we have stale cache, use it
     if cached_prices:
-        sys.stdout.write("\x1b[33mCouldn't fetch new prices, using cached data from {}\x1b[0m\n".format(cached_date))
+        sys.stdout.write(f"{YELLOW}Couldn't fetch new prices, using cached data from {cached_date}{RESET}\n")
         return json.loads(cached_prices)
 
     return None
@@ -102,12 +104,11 @@ def fuel_calculator(args, ctx):
     prices = get_fuel_prices(ctx.conn)
 
     if not prices:
-        sys.stdout.write("\x1b[31mCouldn't retrieve fuel prices. Try again later.\x1b[0m\n")
+        sys.stdout.write(f"{RED}Couldn't retrieve fuel prices. Try again later.{RESET}\n")
         return
 
-    # Display current prices
     cached_date = db.get_setting(ctx.conn, CACHE_KEY_DATE)
-    sys.stdout.write(f"\n\x1b[1mSA Fuel Prices\x1b[0m \x1b[90m(as of {cached_date})\x1b[0m\n\n")
+    sys.stdout.write(f"\n{BOLD}SA Fuel Prices{RESET} {GRAY}(as of {cached_date}){RESET}\n\n")
 
     price_labels = {
         "petrol_93": "Petrol 93 (Inland)",
@@ -135,7 +136,7 @@ def fuel_calculator(args, ctx):
             price = prices.get("petrol_95") or prices.get("petrol_93")
             if price:
                 est_litres = total_spent / price
-                sys.stdout.write(f"\x1b[1mYour petrol spending this month:\x1b[0m\n")
+                sys.stdout.write(f"{BOLD}Your petrol spending this month:{RESET}\n")
                 sys.stdout.write(f"  Total: R{total_spent:.2f}\n")
                 sys.stdout.write(f"  Estimated litres: {est_litres:.1f}L (at R{price:.2f}/L)\n\n")
         return
@@ -157,13 +158,13 @@ def fuel_calculator(args, ctx):
 
     price = prices.get(fuel_type) or prices.get("petrol_95")
     if not price:
-        sys.stdout.write("\x1b[31mNo price available for that fuel type.\x1b[0m\n")
+        sys.stdout.write(f"{RED}No price available for that fuel type.{RESET}\n")
         return
 
     if litre_match:
         litres = float(litre_match.group(1))
         cost = litres * price
-        sys.stdout.write(f"\x1b[1m{litres:.1f}L of {fuel_type.replace('_', ' ')}:\x1b[0m R{cost:.2f}\n")
+        sys.stdout.write(f"{BOLD}{litres:.1f}L of {fuel_type.replace('_', ' ')}:{RESET} R{cost:.2f}\n")
 
     elif km_match:
         km = float(km_match.group(1))
@@ -174,14 +175,14 @@ def fuel_calculator(args, ctx):
             candidates = [float(n) for n in bare_numbers if float(n) != km]
             consumption = candidates[0] if candidates else 8.0
         else:
-            consumption = 8.0
-            sys.stdout.write(f"\x1b[90m  (using default consumption: {consumption} L/100km)\x1b[0m\n")
+            consumption = DEFAULT_FUEL_CONSUMPTION
+            sys.stdout.write(f"{GRAY}  (using default consumption: {consumption} L/100km){RESET}\n")
 
         litres = (km / 100) * consumption
         cost = litres * price
-        sys.stdout.write(f"\x1b[1m{km:.0f}km at {consumption}L/100km ({fuel_type.replace('_', ' ')}):\x1b[0m\n")
+        sys.stdout.write(f"{BOLD}{km:.0f}km at {consumption}L/100km ({fuel_type.replace('_', ' ')}):{RESET}\n")
         sys.stdout.write(f"  Litres needed: {litres:.1f}L\n")
         sys.stdout.write(f"  Cost: R{cost:.2f}\n")
     else:
-        sys.stdout.write("\x1b[33mUsage: fuel [litres]L | fuel [distance]km [consumption] [diesel]\x1b[0m\n")
-        sys.stdout.write("\x1b[90m  Examples: fuel 50L | fuel 200km 8.5 | fuel 300km 7 diesel\x1b[0m\n")
+        sys.stdout.write(f"{YELLOW}Usage: fuel [litres]L | fuel [distance]km [consumption] [diesel]{RESET}\n")
+        sys.stdout.write(f"{GRAY}  Examples: fuel 50L | fuel 200km 8.5 | fuel 300km 7 diesel{RESET}\n")

@@ -1,6 +1,7 @@
 import re
 import time
 import httpx
+from .constants import SEARCH_DELAY
 
 
 def clean_merchant_name(description):
@@ -31,7 +32,7 @@ def search_merchant(description):
     if not query or len(query) < 3:
         return None
 
-    time.sleep(1.5)
+    time.sleep(SEARCH_DELAY)
 
     search_query = query + " South Africa business"
 

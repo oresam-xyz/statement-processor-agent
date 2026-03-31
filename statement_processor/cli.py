@@ -1,41 +1,41 @@
+import re
 import sys
 import readline  # enables arrow keys and history in input()
 from pathlib import Path
 from . import db
 from . import ollama_client as ollama
-from .parser import load_statement, calculate_traffic_light
+from .parser import load_statement
 from .categorizer import categorize
-from .reporter import build_totals
-from .agent import handle_query, show_help
+from .agent import handle_query, show_help, ACTION_RECATEGORIZE, ACTION_LOAD
 from .context import Context
-from .commands import _enrich_totals, show_summary
+from .commands import show_summary
+from .formatting import BOLD, GRAY, GREEN, CYAN, RED, YELLOW, RESET
 
 STATEMENTS_DIR = Path.home() / "Downloads"
 
 
-def print_summary(ctx):
-    show_summary(ctx)
-
-
-def recategorize(ctx):
+def _run_categorization(ctx):
+    """Run categorization with KeyboardInterrupt handling."""
     skip_key = db.get_setting(ctx.conn, "skip_key", "Ctrl+C")
-    sys.stdout.write(f"\x1b[36mRe-categorizing transactions...\x1b[0m \x1b[90m(press {skip_key} to skip)\x1b[0m\n")
+    sys.stdout.write(f"{CYAN}Categorizing...{RESET} {GRAY}(press {skip_key} to skip){RESET}\n")
 
-    db.clear_categorizations_for_statement(ctx.conn, ctx.statement_file)
     try:
         ctx.categorized_transactions = categorize(ctx.conn, ctx.transactions, ctx.statement_file)
     except KeyboardInterrupt:
-        sys.stdout.write("\n\x1b[33m  Categorization skipped.\x1b[0m\n")
+        sys.stdout.write(f"\n{YELLOW}  Categorization skipped.{RESET}\n")
         ctx.categorized_transactions = [
             {"category": "OTHER", "confidence": 0.0} for _ in ctx.transactions
         ]
 
-    categories = db.get_categories(ctx.conn)
-    totals = build_totals(ctx.transactions, ctx.categorized_transactions)
-    ctx.totals = _enrich_totals(totals, categories, ctx.month_progress_percent)
+    ctx.rebuild_totals()
 
-    sys.stdout.write(f"\x1b[32mDone. {len(ctx.transactions)} transactions re-categorized.\x1b[0m\n")
-    print_summary(ctx)
+
+def recategorize(ctx):
+    sys.stdout.write(f"{CYAN}Re-categorizing transactions...{RESET} ")
+    db.clear_categorizations_for_statement(ctx.conn, ctx.statement_file)
+    _run_categorization(ctx)
+    sys.stdout.write(f"{GREEN}Done. {len(ctx.transactions)} transactions re-categorized.{RESET}\n")
+    show_summary(ctx)
 
 
 def load_new_statement(ctx, file_path=None):
@@ -45,7 +45,7 @@ def load_new_statement(ctx, file_path=None):
     try:
         data = load_statement(ctx.conn, str(STATEMENTS_DIR), base_salary, file_path, month_start_day)
     except FileNotFoundError as e:
-        sys.stdout.write(f"\x1b[31mFailed to load statement: {e}\x1b[0m\n")
+        sys.stdout.write(f"{RED}Failed to load statement: {e}{RESET}\n")
         return
 
     ctx.transactions = data["transactions"]
@@ -54,73 +54,53 @@ def load_new_statement(ctx, file_path=None):
     ctx.statement_file = data["file_name"]
     ctx.conversation_history = []
 
-    sys.stdout.write(f"\x1b[36mLoaded {data['file_name']} ({len(data['transactions'])} transactions)\x1b[0m\n")
-
-    skip_key = db.get_setting(ctx.conn, "skip_key", "Ctrl+C")
-    sys.stdout.write(f"\x1b[36mCategorizing...\x1b[0m \x1b[90m(press {skip_key} to skip)\x1b[0m\n")
-
-    try:
-        ctx.categorized_transactions = categorize(ctx.conn, ctx.transactions, ctx.statement_file)
-    except KeyboardInterrupt:
-        sys.stdout.write("\n\x1b[33m  Categorization skipped.\x1b[0m\n")
-        ctx.categorized_transactions = [
-            {"category": "OTHER", "confidence": 0.0} for _ in ctx.transactions
-        ]
-
-    categories = db.get_categories(ctx.conn)
-    totals = build_totals(ctx.transactions, ctx.categorized_transactions)
-    ctx.totals = _enrich_totals(totals, categories, ctx.month_progress_percent)
-
-    print_summary(ctx)
+    sys.stdout.write(f"{CYAN}Loaded {data['file_name']} ({len(data['transactions'])} transactions){RESET}\n")
+    _run_categorization(ctx)
+    show_summary(ctx)
 
 
 def prompt_loop(ctx):
     while True:
         try:
-            user_input = input("\n\x1b[1m> \x1b[0m").strip()
+            user_input = input(f"\n{BOLD}> {RESET}").strip()
         except (EOFError, KeyboardInterrupt):
-            sys.stdout.write("\n\x1b[90mGoodbye!\x1b[0m\n")
+            sys.stdout.write(f"\n{GRAY}Goodbye!{RESET}\n")
             break
 
         if not user_input:
             continue
 
         if user_input.lower() in ("exit", "quit"):
-            sys.stdout.write("\x1b[90mGoodbye!\x1b[0m\n")
+            sys.stdout.write(f"{GRAY}Goodbye!{RESET}\n")
             break
 
         try:
             result = handle_query(user_input, ctx)
 
-            if result == "recategorize":
+            if result == ACTION_RECATEGORIZE:
                 recategorize(ctx)
-            elif result == "load":
-                import re
+            elif result == ACTION_LOAD:
                 file_arg = re.sub(r"^load\s*", "", user_input, flags=re.IGNORECASE).strip()
                 load_new_statement(ctx, file_arg or None)
         except Exception as e:
-            sys.stdout.write(f"\x1b[31mError: {e}\x1b[0m\n")
+            sys.stdout.write(f"{RED}Error: {e}{RESET}\n")
 
 
 def main():
-    sys.stdout.write("\n\x1b[1mStatement Processor\x1b[0m\n\n")
+    sys.stdout.write(f"\n{BOLD}Statement Processor{RESET}\n\n")
 
-    # Init DB
     conn = db.get_connection()
     db.init_db(conn)
 
-    # Check Ollama
-    sys.stdout.write("\x1b[90mChecking Ollama...\x1b[0m\n")
+    sys.stdout.write(f"{GRAY}Checking Ollama...{RESET}\n")
     if not ollama.is_available(conn):
         sys.exit(1)
 
     model = db.get_setting(conn, "ollama_model", "mistral:latest")
-    sys.stdout.write(f"\x1b[32mOllama ready ({model})\x1b[0m\n")
+    sys.stdout.write(f"{GREEN}Ollama ready ({model}){RESET}\n")
 
-    # Build context
     ctx = Context(conn=conn)
 
-    # Load statement
     file_arg = None
     for i, arg in enumerate(sys.argv):
         if arg == "--file" and i + 1 < len(sys.argv):
@@ -128,8 +108,7 @@ def main():
 
     load_new_statement(ctx, file_arg)
 
-    # Enter REPL
-    sys.stdout.write("\n\x1b[90mType 'help' for commands or ask a question.\x1b[0m\n")
+    sys.stdout.write(f"\n{GRAY}Type 'help' for commands or ask a question.{RESET}\n")
     prompt_loop(ctx)
 
     conn.close()

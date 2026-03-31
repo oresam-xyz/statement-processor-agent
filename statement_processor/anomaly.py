@@ -1,6 +1,8 @@
 import sys
 from . import ollama_client as ollama
 from .search import clean_merchant_name
+from .formatting import BOLD, RESET
+from .constants import ANOMALY_MULTIPLIER, HABIT_MIN_COUNT, HABIT_MIN_SPENT
 
 
 def group_by_merchant(transactions, categorized):
@@ -47,7 +49,7 @@ def detect_rule_based_anomalies(transactions):
     flags = []
 
     for txn in debits:
-        if abs(txn["amount"]) > avg * 2:
+        if abs(txn["amount"]) > avg * ANOMALY_MULTIPLIER:
             flags.append({
                 "type": "large_amount",
                 "description": txn["description"],
@@ -80,7 +82,7 @@ def detect_rule_based_anomalies(transactions):
 
 def identify_habits(merchant_groups):
     return sorted(
-        [g for g in merchant_groups if g["count"] >= 2 and g["total_spent"] >= 100],
+        [g for g in merchant_groups if g["count"] >= HABIT_MIN_COUNT and g["total_spent"] >= HABIT_MIN_SPENT],
         key=lambda g: g["total_spent"],
         reverse=True,
     )
@@ -130,7 +132,7 @@ Please provide:
         },
     ]
 
-    sys.stdout.write("\n\x1b[1mAnomaly & Habit Analysis\x1b[0m\n\n")
+    sys.stdout.write(f"\n{BOLD}Anomaly & Habit Analysis{RESET}\n\n")
     response = ollama.stream_to_stdout(ctx.conn, messages)
     ctx.add_to_history("assistant", response)
     return response
@@ -168,7 +170,7 @@ For each habit:
         },
     ]
 
-    sys.stdout.write("\n\x1b[1mSpending Habits\x1b[0m\n\n")
+    sys.stdout.write(f"\n{BOLD}Spending Habits{RESET}\n\n")
     response = ollama.stream_to_stdout(ctx.conn, messages)
     ctx.add_to_history("assistant", response)
     return response

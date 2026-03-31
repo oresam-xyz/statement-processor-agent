@@ -4,6 +4,7 @@ from datetime import date, datetime
 from calendar import monthrange
 from pathlib import Path
 from . import db
+from .formatting import GRAY, RESET
 
 
 def get_most_recent_file(directory):
@@ -130,7 +131,7 @@ def load_statement(conn, statements_dir, base_salary, file_path=None, month_star
     new_count, dup_count = db.insert_transactions(conn, file_name, transactions)
 
     if dup_count > 0:
-        sys.stdout.write(f"\x1b[90m{dup_count} transaction(s) previously seen\x1b[0m\n")
+        sys.stdout.write(f"{GRAY}{dup_count} transaction(s) previously seen{RESET}\n")
 
     month_start = get_month_start(transactions, base_salary, month_start_day)
     month_progress_pct = progress_through_month(month_start)

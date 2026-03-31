@@ -2,8 +2,9 @@ import sys
 from . import db
 from . import ollama_client as ollama
 from .search import search_merchant, clean_merchant_name, SearchBlockedError
-
-BATCH_SIZE = 40
+from .formatting import CYAN, YELLOW, RED, GRAY, RESET, warning
+from .llm_utils import extract_json_array
+from .constants import BATCH_SIZE, CONFIDENCE_THRESHOLD
 
 
 def batch_categorize(conn, transactions, categories):
@@ -16,7 +17,7 @@ def batch_categorize(conn, transactions, categories):
         processed = min(offset + BATCH_SIZE, len(transactions))
         uncategorized = sum(1 for r in all_results if r["category"] == "OTHER")
         sys.stdout.write(
-            f"\x1b[90m  Batch {chunk_num}/{total_chunks} ({processed}/{len(transactions)} processed, {uncategorized} uncategorized)...\x1b[0m\n"
+            f"{GRAY}  Batch {chunk_num}/{total_chunks} ({processed}/{len(transactions)} processed, {uncategorized} uncategorized)...{RESET}\n"
         )
 
         results = batch_categorize_chunk(conn, chunk, categories)
@@ -27,7 +28,7 @@ def batch_categorize(conn, transactions, categories):
 
     final_uncategorized = sum(1 for r in all_results if r["category"] == "OTHER")
     sys.stdout.write(
-        f"\x1b[90m  Done: {len(all_results)} processed, {final_uncategorized} uncategorized\x1b[0m\n"
+        f"{GRAY}  Done: {len(all_results)} processed, {final_uncategorized} uncategorized{RESET}\n"
     )
     return all_results
 
@@ -55,21 +56,21 @@ Respond ONLY with a valid JSON array. Each element must have:
 {{"index": <1-based number>, "category": "<CATEGORY_NAME>", "confidence": <0.0-1.0>}}
 
 Rules:
-- Restaurants, coffee shops, groceries, takeout → FOOD
-- Petrol/fuel stations → PETROL
-- Mobile/phone top-ups, data purchases → AIRTIME & DATA
-- Gym, fitness → GYM
-- Internet/wifi/fibre → INTERNET
-- Vehicle insurance → CAR INSURANCE
-- Rent, property payments → RENT
-- Salary/income (type "SALARY") → set category to "INCOME"
-- Internal transfers between own accounts (type "IB Transfer to", "IB TRANSFER FROM") → set category to "TRANSFER"
-- Payments to people (type "IB PAYMENT TO", "IB PAYMENT FROM") → set category to "OTHER" unless clearly rent
-- Bank fees (type "FIXED MONTHLY FEE") → set category to "BANK FEES"
-- KwikSpar, Woolworths, Pick n Pay, Checkers, Spar → FOOD (these are grocery stores)
+- Restaurants, coffee shops, groceries, takeout \u2192 FOOD
+- Petrol/fuel stations \u2192 PETROL
+- Mobile/phone top-ups, data purchases \u2192 AIRTIME & DATA
+- Gym, fitness \u2192 GYM
+- Internet/wifi/fibre \u2192 INTERNET
+- Vehicle insurance \u2192 CAR INSURANCE
+- Rent, property payments \u2192 RENT
+- Salary/income (type "SALARY") \u2192 set category to "INCOME"
+- Internal transfers between own accounts (type "IB Transfer to", "IB TRANSFER FROM") \u2192 set category to "TRANSFER"
+- Payments to people (type "IB PAYMENT TO", "IB PAYMENT FROM") \u2192 set category to "OTHER" unless clearly rent
+- Bank fees (type "FIXED MONTHLY FEE") \u2192 set category to "BANK FEES"
+- KwikSpar, Woolworths, Pick n Pay, Checkers, Spar \u2192 FOOD (these are grocery stores)
 - If unsure, use OTHER
 - ONLY use category names from the list above, plus INCOME, TRANSFER, and BANK FEES
-- The [type] field indicates the bank's transaction type — use it to help classify""",
+- The [type] field indicates the bank's transaction type \u2014 use it to help classify""",
         },
         {
             "role": "user",
@@ -77,22 +78,33 @@ Rules:
         },
     ]
 
-    import re, json
     response = ollama.chat(conn, messages, stream=False)
-    json_match = re.search(r"\[[\s\S]*\]", response)
-    if not json_match:
+    results = extract_json_array(response)
+    if results is None:
         raise ValueError("LLM did not return valid JSON array")
 
-    return json.loads(json_match.group(0))
+    return results
+
+
+def _categorize_with_retry(conn, transactions, categories):
+    """Attempt batch categorization with one retry on failure."""
+    try:
+        return batch_categorize(conn, transactions, categories)
+    except Exception:
+        warning("LLM categorization failed, retrying...")
+        try:
+            return batch_categorize(conn, transactions, categories)
+        except Exception:
+            sys.stdout.write(f"{RED}Categorization failed. Falling back to OTHER for unmatched.{RESET}\n")
+            return [{"index": i + 1, "category": "OTHER", "confidence": 0.1} for i in range(len(transactions))]
 
 
 def resolve_unknowns(conn, transactions, categorized, categories):
-    unknowns = [c for c in categorized if c["confidence"] < 0.6 or c["category"] == "OTHER"]
+    unknowns = [c for c in categorized if c["confidence"] < CONFIDENCE_THRESHOLD or c["category"] == "OTHER"]
 
     if not unknowns:
         return categorized
 
-    # Deduplicate by cleaned merchant name
     merchant_map = {}
     for item in unknowns:
         idx = item["index"] - 1
@@ -106,7 +118,7 @@ def resolve_unknowns(conn, transactions, categorized, categories):
 
     unique_merchants = list(merchant_map.keys())
     sys.stdout.write(
-        f"\x1b[33mSearching for {len(unique_merchants)} unique merchant(s) (from {len(unknowns)} transactions)...\x1b[0m\n"
+        f"{YELLOW}Searching for {len(unique_merchants)} unique merchant(s) (from {len(unknowns)} transactions)...{RESET}\n"
     )
 
     category_names = [c["name"] for c in categories]
@@ -118,9 +130,7 @@ def resolve_unknowns(conn, transactions, categorized, categories):
         try:
             search_result = search_merchant(txn["description"])
         except SearchBlockedError:
-            sys.stdout.write(
-                "\x1b[33mSearch blocked — skipping web lookups for remaining merchants.\x1b[0m\n"
-            )
+            warning("Search blocked \u2014 skipping web lookups for remaining merchants.")
             break
         if not search_result:
             continue
@@ -143,8 +153,8 @@ def resolve_unknowns(conn, transactions, categorized, categories):
                     item["category"] = category
                     item["confidence"] = 0.8
                     item["resolved_via"] = "web_search"
-        except Exception:
-            pass
+        except Exception as e:
+            sys.stdout.write(f"{GRAY}  Search failed for \"{merchant}\": {e}{RESET}\n")
 
     return categorized
 
@@ -158,7 +168,7 @@ def get_unresolved(transactions, categorized):
             "current_category": c["category"],
         }
         for c in categorized
-        if c["confidence"] < 0.6 or c["category"] == "OTHER"
+        if c["confidence"] < CONFIDENCE_THRESHOLD or c["category"] == "OTHER"
     ]
 
 
@@ -175,12 +185,11 @@ def learn_mapping(conn, description, category_name):
 
 
 def categorize(conn, transactions, statement_file):
-    # Check cache — compare against DB row count (not raw parsed count,
-    # which may include intra-file duplicates dropped by the UNIQUE constraint)
+    # Check cache
     cached = db.get_cached_categorizations(conn, statement_file)
     db_txn_count = len(db.get_transaction_ids_for_statement(conn, statement_file))
     if cached and len(cached) == db_txn_count and db_txn_count > 0:
-        sys.stdout.write(f"\x1b[90mUsing cached categories for {statement_file}\x1b[0m\n")
+        sys.stdout.write(f"{GRAY}Using cached categories for {statement_file}{RESET}\n")
         return [{"category": c["category"], "confidence": c["confidence"], "resolved_via": c["resolved_via"]} for c in cached]
 
     categories = db.get_categories(conn)
@@ -194,25 +203,13 @@ def categorize(conn, transactions, statement_file):
         else:
             prematched.append(None)
 
-    # Get transactions needing LLM
+    # Phase 2: LLM batch categorization
     needs_llm = [t for i, t in enumerate(transactions) if not prematched[i]]
 
     llm_results = []
     if needs_llm:
-        sys.stdout.write(
-            f"\x1b[36mCategorizing {len(needs_llm)} transaction(s) with Ollama...\x1b[0m\n"
-        )
-        try:
-            llm_results = batch_categorize(conn, needs_llm, categories)
-        except Exception:
-            sys.stdout.write("\x1b[33mLLM categorization failed, retrying...\x1b[0m\n")
-            try:
-                llm_results = batch_categorize(conn, needs_llm, categories)
-            except Exception:
-                sys.stdout.write(
-                    "\x1b[31mCategorization failed. Falling back to OTHER for unmatched.\x1b[0m\n"
-                )
-                llm_results = [{"index": i + 1, "category": "OTHER", "confidence": 0.1} for i in range(len(needs_llm))]
+        sys.stdout.write(f"{CYAN}Categorizing {len(needs_llm)} transaction(s) with Ollama...{RESET}\n")
+        llm_results = _categorize_with_retry(conn, needs_llm, categories)
 
     # Merge
     llm_idx = 0
@@ -225,27 +222,27 @@ def categorize(conn, transactions, statement_file):
             llm_idx += 1
             merged.append({"index": i + 1, "category": result["category"], "confidence": result["confidence"]})
 
-    # Phase 2: web search for unknowns
+    # Phase 3: web search for unknowns
     resolved = resolve_unknowns(conn, transactions, merged, categories)
 
     # Show unresolved
     unresolved = get_unresolved(transactions, resolved)
     if unresolved:
         sys.stdout.write(
-            f"\n\x1b[33m{len(unresolved)} transaction(s) could not be confidently categorized:\x1b[0m\n"
+            f"\n{YELLOW}{len(unresolved)} transaction(s) could not be confidently categorized:{RESET}\n"
         )
         for item in unresolved:
             sys.stdout.write(
-                f"  \"{item['description']}\" — R{abs(item['amount']):.2f} [currently: {item['current_category']}]\n"
+                f"  \"{item['description']}\" \u2014 R{abs(item['amount']):.2f} [currently: {item['current_category']}]\n"
             )
         sys.stdout.write(
-            "\x1b[36mUse the \"reclassify\" command to update these (e.g. \"move MERCHANT to CATEGORY\").\x1b[0m\n"
+            f"{CYAN}Use the \"reclassify\" command to update these (e.g. \"move MERCHANT to CATEGORY\").{RESET}\n"
         )
 
     # Learn high-confidence categorizations
     valid_categories = [c["name"] for c in categories]
     for item in resolved:
-        if item["confidence"] >= 0.6 and item["category"] in valid_categories and item.get("resolved_via") != "settings":
+        if item["confidence"] >= CONFIDENCE_THRESHOLD and item["category"] in valid_categories and item.get("resolved_via") != "settings":
             txn = transactions[item["index"] - 1] if item["index"] - 1 < len(transactions) else None
             if txn:
                 learn_mapping(conn, txn["description"], item["category"])

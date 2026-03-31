@@ -2,6 +2,7 @@ import sys
 from . import db
 from . import ollama_client as ollama
 from .parser import calculate_traffic_light
+from .formatting import BOLD, RESET, status_color
 
 
 def build_totals(transactions, categorized):
@@ -26,35 +27,6 @@ def build_totals(transactions, categorized):
     return list(totals.values())
 
 
-def generate_legacy_report(ctx):
-    categories = db.get_categories(ctx.conn)
-    totals = build_totals(ctx.transactions, ctx.categorized_transactions)
-    report = "Budget Report\n\n"
-    report += f"Statement: {ctx.statement_file}\n"
-    report += f"Month start: {ctx.month_start.strftime('%d %B %Y')}\n"
-    report += f"Progress: {ctx.month_progress_percent:.0f}% through month\n\n"
-
-    for total in totals:
-        cat = next((c for c in categories if c["name"] == total["name"]), None)
-        if not cat:
-            report += f"{total['name']}: R{total['spent']:.2f} ({total['count']} txns)\n"
-            continue
-
-        status = calculate_traffic_light(cat, total["spent"], ctx.month_progress_percent)
-        color = {
-            "GREEN": "\x1b[32m",
-            "ORANGE": "\x1b[33m",
-            "RED": "\x1b[31m",
-        }.get(status, "\x1b[36m")
-
-        report += f"{color}{total['name']}: R{total['spent']:.2f} / R{cat['budget']} ({status})\x1b[0m\n"
-        total["budget"] = cat["budget"]
-        total["status"] = status
-
-    ctx.totals = totals
-    return report
-
-
 def generate_smart_report(ctx):
     categories = db.get_categories(ctx.conn)
     totals = build_totals(ctx.transactions, ctx.categorized_transactions)
@@ -70,7 +42,7 @@ def generate_smart_report(ctx):
         status = calculate_traffic_light(cat, t["spent"], ctx.month_progress_percent) if cat else "N/A"
         t["budget"] = cat["budget"] if cat else None
         t["status"] = status
-        budget_lines.append(f"{t['name']}: spent R{t['spent']:.2f} of {budget} ({status}) — {t['count']} transactions")
+        budget_lines.append(f"{t['name']}: spent R{t['spent']:.2f} of {budget} ({status}) \u2014 {t['count']} transactions")
 
     budget_text = "\n".join(budget_lines)
 
@@ -96,7 +68,7 @@ Give me:
         },
     ]
 
-    sys.stdout.write("\n\x1b[1mBudget Report\x1b[0m\n\n")
+    sys.stdout.write(f"\n{BOLD}Budget Report{RESET}\n\n")
     response = ollama.stream_to_stdout(ctx.conn, messages)
     ctx.add_to_history("assistant", response)
     return response

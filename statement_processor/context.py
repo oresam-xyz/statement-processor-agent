@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from datetime import date
+from .constants import CONVERSATION_HISTORY_LIMIT
 
 
 @dataclass
@@ -15,8 +16,8 @@ class Context:
 
     def add_to_history(self, role, content):
         self.conversation_history.append({"role": role, "content": content})
-        if len(self.conversation_history) > 20:
-            self.conversation_history = self.conversation_history[-20:]
+        if len(self.conversation_history) > CONVERSATION_HISTORY_LIMIT:
+            self.conversation_history = self.conversation_history[-CONVERSATION_HISTORY_LIMIT:]
 
     def get_transactions_with_categories(self):
         result = []
@@ -42,3 +43,16 @@ class Context:
             "",
             *lines,
         ])
+
+    def rebuild_totals(self):
+        from . import db
+        from .reporter import build_totals
+        from .parser import calculate_traffic_light
+
+        categories = db.get_categories(self.conn)
+        totals = build_totals(self.transactions, self.categorized_transactions)
+        for t in totals:
+            cat = next((c for c in categories if c["name"] == t["name"]), None)
+            t["budget"] = cat["budget"] if cat else None
+            t["status"] = calculate_traffic_light(cat, t["spent"], self.month_progress_percent) if cat else "N/A"
+        self.totals = totals

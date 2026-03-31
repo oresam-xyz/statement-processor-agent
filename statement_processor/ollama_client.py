@@ -2,6 +2,7 @@ import sys
 import json
 import httpx
 from . import db
+from .formatting import RED, YELLOW, RESET
 
 
 def get_config(conn):
@@ -23,15 +24,15 @@ def is_available(conn):
         model_exists = any(m.get("name") == config["model"] for m in models)
         if not model_exists:
             names = ", ".join(m.get("name", "") for m in models) or "none"
-            sys.stdout.write(f"\x1b[33mModel \"{config['model']}\" not found. Available models: {names}\x1b[0m\n")
+            sys.stdout.write(f'{YELLOW}Model "{config["model"]}" not found. Available models: {names}{RESET}\n')
             sys.stdout.write(f"Run: ollama pull {config['model']}\n")
             return False
         return True
     except httpx.ConnectError:
-        sys.stdout.write("\x1b[31mOllama is not running. Start it with: ollama serve\x1b[0m\n")
+        sys.stdout.write(f"{RED}Ollama is not running. Start it with: ollama serve{RESET}\n")
         return False
     except Exception as e:
-        sys.stdout.write(f"\x1b[31mCannot connect to Ollama: {e}\x1b[0m\n")
+        sys.stdout.write(f"{RED}Cannot connect to Ollama: {e}{RESET}\n")
         return False
 
 

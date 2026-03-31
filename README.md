@@ -128,3 +128,11 @@ Each category has a budget and discretionary flag for traffic light calculations
 2. **LLM batch** — Ollama categorizes unknown transactions in chunks
 3. **Web search** — DuckDuckGo search for low-confidence merchants
 4. **Interactive** — asks you about remaining unknowns, learns your answers
+
+## Development
+
+```bash
+pip install -e ".[test]"  # Install with test dependencies
+pytest                    # Run all 107 tests
+pytest -v                 # Verbose output
+```
