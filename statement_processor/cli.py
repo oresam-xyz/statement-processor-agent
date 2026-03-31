@@ -1,6 +1,4 @@
 import sys
-import os
-import signal
 import readline  # enables arrow keys and history in input()
 from pathlib import Path
 from . import db
@@ -106,10 +104,6 @@ def main():
     # Init DB
     conn = db.get_connection()
     db.init_db(conn)
-
-    # Migrate from JSON if needed
-    settings_path = Path(__file__).parent.parent / "settings.json"
-    db.migrate_from_json(conn, settings_path)
 
     # Check Ollama
     sys.stdout.write("\x1b[90mChecking Ollama...\x1b[0m\n")

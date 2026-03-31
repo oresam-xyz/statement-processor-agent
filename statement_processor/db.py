@@ -1,6 +1,4 @@
 import sqlite3
-import json
-import os
 from pathlib import Path
 
 DB_PATH = Path(__file__).parent.parent / "statement_processor.db"
@@ -59,47 +57,43 @@ def get_connection(db_path=None):
 
 def init_db(conn):
     conn.executescript(SCHEMA)
+
+    # Seed defaults on first run
+    count = conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0]
+    if count == 0:
+        defaults = {
+            "base_salary": "0",
+            "ollama_base_url": "http://localhost:11434",
+            "ollama_model": "mistral:latest",
+            "ollama_temperature": "0.3",
+        }
+        for key, value in defaults.items():
+            conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (key, value))
+
+    cat_count = conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0]
+    if cat_count == 0:
+        seed_categories = [
+            ("RENT", 0, False),
+            ("CAR INSURANCE", 0, False),
+            ("INTERNET", 0, False),
+            ("GYM", 0, False),
+            ("FOOD", 0, True),
+            ("PETROL", 0, True),
+            ("AIRTIME & DATA", 0, True),
+            ("OTHER", 0, True),
+            ("MASSAGE", 0, True),
+            ("EDUCATION", 0, True),
+            ("TRANSFER", 0, False),
+            ("INCOME", 0, False),
+            ("BANK FEES", 0, False),
+        ]
+        for name, budget, disc in seed_categories:
+            conn.execute(
+                "INSERT OR IGNORE INTO categories (name, budget, discretionary) VALUES (?, ?, ?)",
+                (name, budget, int(disc)),
+            )
+
     conn.commit()
-
-
-def migrate_from_json(conn, settings_path):
-    settings_path = Path(settings_path)
-    if not settings_path.exists():
-        return False
-
-    # Only migrate if DB is empty
-    count = conn.execute("SELECT COUNT(*) FROM categories").fetchone()[0]
-    if count > 0:
-        return False
-
-    with open(settings_path) as f:
-        data = json.load(f)
-
-    # Settings
-    set_setting(conn, "base_salary", str(data.get("baseSalary", 0)))
-    ollama = data.get("ollama", {})
-    set_setting(conn, "ollama_base_url", ollama.get("baseUrl", "http://localhost:11434"))
-    set_setting(conn, "ollama_model", ollama.get("model", "mistral:latest"))
-    set_setting(conn, "ollama_temperature", str(ollama.get("temperature", 0.3)))
-
-    # Categories and keywords
-    for cat in data.get("categories", []):
-        cat_id = add_category(conn, cat["name"], cat.get("budget", 0), cat.get("discretionary", True))
-        for desc in cat.get("descriptions", []):
-            if desc:
-                conn.execute(
-                    "INSERT OR IGNORE INTO category_keywords (category_id, keyword) VALUES (?, ?)",
-                    (cat_id, desc),
-                )
-
-    conn.commit()
-
-    # Rename to .bak
-    backup_path = settings_path.with_suffix(".json.bak")
-    settings_path.rename(backup_path)
-
-    print("\x1b[32mMigrated settings.json to SQLite database.\x1b[0m")
-    return True
 
 
 # --- Settings ---
