@@ -1,2 +1,7 @@
 node_modules/
 processed/
+settings.json
+settings.json.bak
+statement_processor.db
+__pycache__/
+*.pyc

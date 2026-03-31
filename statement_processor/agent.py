@@ -1,0 +1,351 @@
+import sys
+from . import db
+from . import ollama_client as ollama
+from .reporter import generate_smart_report, build_totals
+from .anomaly import analyze_anomalies, analyze_habits
+from .categorizer import learn_mapping
+from .parser import calculate_traffic_light
+from .commands import (
+    list_transactions, search_transactions, show_category,
+    show_top_expenses, show_timeline, show_unmatched,
+    update_budget, add_category_cmd, export_report, _enrich_totals,
+)
+
+INTENTS = {
+    "REPORT": "REPORT",
+    "ANOMALY": "ANOMALY",
+    "HABITS": "HABITS",
+    "QUESTION": "QUESTION",
+    "RECATEGORIZE": "RECATEGORIZE",
+    "RECLASSIFY": "RECLASSIFY",
+    "HELP": "HELP",
+    "LOAD": "LOAD",
+    "TRANSACTIONS": "TRANSACTIONS",
+    "SEARCH": "SEARCH",
+    "CATEGORY": "CATEGORY",
+    "TOP": "TOP",
+    "TIMELINE": "TIMELINE",
+    "BUDGET": "BUDGET",
+    "FORECAST": "FORECAST",
+    "COMPARE": "COMPARE",
+    "EXPORT": "EXPORT",
+    "ADDCATEGORY": "ADDCATEGORY",
+    "UNMATCHED": "UNMATCHED",
+}
+
+DIRECT_COMMANDS = {
+    "transactions": "TRANSACTIONS",
+    "list": "TRANSACTIONS",
+    "show": "TRANSACTIONS",
+    "search": "SEARCH",
+    "find": "SEARCH",
+    "category": "CATEGORY",
+    "cat": "CATEGORY",
+    "top": "TOP",
+    "timeline": "TIMELINE",
+    "budget": "BUDGET",
+    "forecast": "FORECAST",
+    "compare": "COMPARE",
+    "export": "EXPORT",
+    "addcategory": "ADDCATEGORY",
+    "unmatched": "UNMATCHED",
+    "report": "REPORT",
+    "anomalies": "ANOMALY",
+    "habits": "HABITS",
+    "help": "HELP",
+    "recategorize": "RECATEGORIZE",
+}
+
+
+def match_direct_command(input_text):
+    parts = input_text.strip().split(None, 1)
+    cmd = parts[0].lower()
+    args = parts[1] if len(parts) > 1 else ""
+
+    if cmd in DIRECT_COMMANDS:
+        return {"intent": DIRECT_COMMANDS[cmd], "args": args}
+    return None
+
+
+def classify_intent(conn, input_text):
+    messages = [
+        {
+            "role": "system",
+            "content": """Classify the user's intent into exactly one of these categories. Respond with ONLY the category name, nothing else.
+
+- REPORT: wants a budget report, spending summary, or overview
+- ANOMALY: asking about suspicious, unusual, or unexpected transactions
+- HABITS: asking about repeated transactions, spending patterns, bad habits, or frequent purchases
+- QUESTION: general question about their finances, specific category, or transaction
+- RECATEGORIZE: wants to re-run categorization or fix a category
+- RECLASSIFY: wants to move specific transactions to a different category (e.g. "move X to FOOD", "X should be MASSAGE")
+- TRANSACTIONS: wants to see a list of transactions, possibly filtered
+- SEARCH: looking for specific transactions by name or merchant
+- CATEGORY: wants details about a specific spending category
+- TOP: wants to see biggest or largest expenses
+- TIMELINE: wants to see spending over time, daily or weekly breakdown
+- BUDGET: wants to change or set a budget amount
+- FORECAST: wants a projection or forecast of end-of-month spending
+- COMPARE: wants to compare current spending to a previous month
+- EXPORT: wants to save or export a report to a file
+- ADDCATEGORY: wants to create or add a new spending category
+- UNMATCHED: wants to see uncategorized or OTHER transactions
+- HELP: asking what they can do, how to use this tool
+- LOAD: wants to load a different statement file""",
+        },
+        {"role": "user", "content": input_text},
+    ]
+
+    response = ollama.chat(conn, messages, stream=False).strip().upper()
+
+    for intent in INTENTS.values():
+        if intent in response:
+            return intent
+
+    return "QUESTION"
+
+
+def handle_query(input_text, ctx):
+    direct = match_direct_command(input_text)
+    intent = direct["intent"] if direct else classify_intent(ctx.conn, input_text)
+    args = direct["args"] if direct else input_text
+    ctx.add_to_history("user", input_text)
+
+    handlers = {
+        "REPORT": lambda: generate_smart_report(ctx),
+        "ANOMALY": lambda: analyze_anomalies(ctx),
+        "HABITS": lambda: analyze_habits(ctx),
+        "HELP": lambda: show_help(),
+        "RECATEGORIZE": lambda: "recategorize",
+        "RECLASSIFY": lambda: reclassify(input_text, ctx),
+        "LOAD": lambda: "load",
+        "TRANSACTIONS": lambda: list_transactions(args, ctx),
+        "SEARCH": lambda: search_transactions(args, ctx),
+        "CATEGORY": lambda: show_category(args, ctx),
+        "TOP": lambda: show_top_expenses(ctx),
+        "TIMELINE": lambda: show_timeline(ctx),
+        "BUDGET": lambda: update_budget(args, ctx),
+        "FORECAST": lambda: generate_forecast(ctx),
+        "COMPARE": lambda: compare_statements(ctx),
+        "EXPORT": lambda: export_report(ctx),
+        "ADDCATEGORY": lambda: add_category_cmd(args, ctx),
+        "UNMATCHED": lambda: show_unmatched(ctx),
+    }
+
+    handler = handlers.get(intent)
+    if handler:
+        return handler()
+    return answer_question(input_text, ctx)
+
+
+def answer_question(input_text, ctx):
+    financial_context = ctx.get_financial_summary()
+
+    by_category = {}
+    for i, txn in enumerate(ctx.transactions):
+        cat = ctx.categorized_transactions[i].get("category", "?") if i < len(ctx.categorized_transactions) else "?"
+        by_category.setdefault(cat, []).append(txn)
+
+    category_breakdown = "\n\n".join(
+        f"[{cat}] ({len(txns)} txns, total R{sum(abs(t['amount']) for t in txns):.2f}):\n"
+        + "\n".join(f"  {t['date'].isoformat()}: \"{t['description']}\" R{t['amount']:.2f}" for t in txns)
+        for cat, txns in by_category.items()
+    )
+
+    messages = [
+        {
+            "role": "system",
+            "content": f"""You are a helpful financial assistant for a South African bank account holder. Think through the question step by step before giving your answer. Use the transaction data to support your reasoning. Be concise and specific. Use Rands (R).
+
+Current financial data:
+{financial_context}
+
+All transactions by category:
+{category_breakdown}""",
+        },
+        *ctx.conversation_history[-10:],
+        {"role": "user", "content": input_text},
+    ]
+
+    sys.stdout.write("\n")
+    response = ollama.stream_to_stdout(ctx.conn, messages, temperature=0.5)
+    ctx.add_to_history("assistant", response)
+    return response
+
+
+def generate_forecast(ctx):
+    financial_context = ctx.get_financial_summary()
+    progress = ctx.month_progress_percent
+    categories = db.get_categories(ctx.conn)
+
+    projections = []
+    for t in ctx.totals:
+        cat = next((c for c in categories if c["name"] == t["name"]), None)
+        is_fixed = cat and not cat["discretionary"]
+        projected = t["spent"] if is_fixed else (t["spent"] / (progress / 100) if progress > 0 else t["spent"])
+        label = " (fixed)" if is_fixed else ""
+        projections.append(f"{t['name']}: spent R{t['spent']:.2f}, budget R{t.get('budget', 0) or 0}, projected R{projected:.2f}{label}")
+
+    projections_text = "\n".join(projections)
+
+    messages = [
+        {
+            "role": "system",
+            "content": f"You are a financial forecasting assistant. Given current spending data and month progress ({progress:.0f}%), provide a concise end-of-month forecast. For fixed bills, they are either paid or pending (don't project linearly). For discretionary categories, project based on current pace. Flag any categories likely to exceed budget. Be specific with numbers. Use Rands (R).",
+        },
+        {
+            "role": "user",
+            "content": f"Current financial data:\n{financial_context}\n\nProjections:\n{projections_text}\n\nProvide an end-of-month forecast.",
+        },
+    ]
+
+    sys.stdout.write("\n")
+    response = ollama.stream_to_stdout(ctx.conn, messages, temperature=0.5)
+    ctx.add_to_history("assistant", response)
+    return response
+
+
+def compare_statements(ctx):
+    # Find other statement files in DB
+    rows = ctx.conn.execute(
+        "SELECT DISTINCT statement_file FROM transactions WHERE statement_file != ? ORDER BY statement_file",
+        (ctx.statement_file,),
+    ).fetchall()
+
+    if not rows:
+        sys.stdout.write("\x1b[33mNo previous statements found to compare. Load another statement first.\x1b[0m\n")
+        return
+
+    prev_file = rows[-1]["statement_file"]
+
+    # Build previous totals from DB
+    prev_cats = db.get_cached_categorizations(ctx.conn, prev_file)
+    if not prev_cats:
+        sys.stdout.write("\x1b[33mNo categorization data for previous statement.\x1b[0m\n")
+        return
+
+    prev_by_category = {}
+    for item in prev_cats:
+        cat = item.get("category", "OTHER")
+        if cat not in prev_by_category:
+            prev_by_category[cat] = {"spent": 0, "count": 0}
+        prev_by_category[cat]["count"] += 1
+
+    current_summary = "\n".join(
+        f"{t['name']}: R{t['spent']:.2f} ({t['count']} txns)" for t in ctx.totals
+    )
+
+    prev_summary = "\n".join(
+        f"{cat}: ({data['count']} txns)" for cat, data in prev_by_category.items()
+    )
+
+    messages = [
+        {
+            "role": "system",
+            "content": "You are a financial analyst comparing two months of bank statement data. Highlight significant changes, improvements, and areas of concern. Be concise and specific. Use Rands (R).",
+        },
+        {
+            "role": "user",
+            "content": f"Current statement ({ctx.statement_file}):\n{current_summary}\n\nPrevious statement ({prev_file}):\n{prev_summary}\n\nCompare these two months.",
+        },
+    ]
+
+    sys.stdout.write("\n")
+    response = ollama.stream_to_stdout(ctx.conn, messages, temperature=0.5)
+    ctx.add_to_history("assistant", response)
+    return response
+
+
+def reclassify(input_text, ctx):
+    categories = db.get_categories(ctx.conn)
+    category_names = [c["name"] for c in categories]
+
+    messages = [
+        {
+            "role": "system",
+            "content": f"""Extract the merchant/description and target category from the user's reclassification request.
+Respond with ONLY valid JSON: {{"description": "<merchant keyword>", "category": "<CATEGORY_NAME>"}}
+Valid categories: {", ".join(category_names)}
+If the user mentions a category that doesn't exist, use the closest match or "OTHER".""",
+        },
+        {"role": "user", "content": input_text},
+    ]
+
+    import re, json
+    try:
+        response = ollama.chat(ctx.conn, messages, stream=False)
+        json_match = re.search(r"\{[\s\S]*\}", response)
+        if not json_match:
+            sys.stdout.write("\x1b[31mCouldn't parse reclassification request.\x1b[0m\n")
+            return
+
+        parsed = json.loads(json_match.group(0))
+        description = parsed["description"]
+        upper_category = parsed["category"].upper()
+
+        if upper_category not in category_names:
+            sys.stdout.write(f"\x1b[31mUnknown category \"{parsed['category']}\". Available: {', '.join(category_names)}\x1b[0m\n")
+            return
+
+        count = 0
+        desc_upper = description.upper()
+        txn_ids = db.get_transaction_ids_for_statement(ctx.conn, ctx.statement_file)
+
+        for i, txn in enumerate(ctx.transactions):
+            if desc_upper in txn["description"].upper():
+                if i < len(ctx.categorized_transactions):
+                    ctx.categorized_transactions[i]["category"] = upper_category
+                    ctx.categorized_transactions[i]["confidence"] = 1.0
+                    ctx.categorized_transactions[i]["resolved_via"] = "user"
+                    if i < len(txn_ids):
+                        db.update_categorization(ctx.conn, txn_ids[i], upper_category, 1.0, "user")
+                    count += 1
+
+        if count == 0:
+            sys.stdout.write(f"\x1b[33mNo transactions matching \"{description}\" found.\x1b[0m\n")
+            return
+
+        learn_mapping(ctx.conn, description, upper_category)
+
+        totals = build_totals(ctx.transactions, ctx.categorized_transactions)
+        ctx.totals = _enrich_totals(totals, categories, ctx.month_progress_percent)
+
+        sys.stdout.write(f"\x1b[32mMoved {count} transaction(s) matching \"{description}\" to {upper_category}\x1b[0m\n")
+    except Exception as e:
+        sys.stdout.write(f"\x1b[31mReclassification failed: {e}\x1b[0m\n")
+
+
+def show_help():
+    help_text = """
+\x1b[1mAvailable commands:\x1b[0m
+
+  \x1b[1mViewing\x1b[0m
+  \x1b[36mtransactions [filter]\x1b[0m — List transactions (e.g. "transactions food", "transactions >500")
+  \x1b[36msearch <term>\x1b[0m        — Find transactions by description
+  \x1b[36mcategory <name>\x1b[0m      — Show breakdown of a specific category
+  \x1b[36mtop\x1b[0m                  — Show top 10 biggest expenses
+  \x1b[36mtimeline\x1b[0m             — Daily spending breakdown with chart
+  \x1b[36munmatched\x1b[0m            — Show transactions categorized as OTHER
+
+  \x1b[1mAnalysis\x1b[0m
+  \x1b[36mreport\x1b[0m               — Generate a smart budget report with insights
+  \x1b[36manomalies\x1b[0m            — Check for suspicious or unusual transactions
+  \x1b[36mhabits\x1b[0m               — Analyze repeated spending patterns
+  \x1b[36mforecast\x1b[0m             — Project end-of-month spending
+  \x1b[36mcompare\x1b[0m              — Compare to a previous statement
+
+  \x1b[1mManagement\x1b[0m
+  \x1b[36mbudget <cat> <amt>\x1b[0m   — Update a category budget (e.g. "budget FOOD 5000")
+  \x1b[36maddcategory <name>\x1b[0m   — Create a new category
+  \x1b[36mreclassify\x1b[0m           — Move transactions to a different category
+  \x1b[36mrecategorize\x1b[0m         — Re-run transaction categorization
+  \x1b[36mexport\x1b[0m               — Save report to file
+  \x1b[36mload <file>\x1b[0m          — Load a different statement file
+
+  \x1b[36mhelp\x1b[0m                 — Show this message
+  \x1b[36mexit\x1b[0m                 — Quit
+
+Or ask a question in natural language.
+"""
+    sys.stdout.write(help_text)
+    return help_text

@@ -1,0 +1,28 @@
+{
+    "baseSalary": 0,
+    "ollama": {
+        "baseUrl": "http://localhost:11434",
+        "model": "mistral:latest",
+        "temperature": 0.3
+    },
+    "categories": [
+        {
+            "name": "RENT",
+            "budget": 0,
+            "discretionary": false,
+            "descriptions": []
+        },
+        {
+            "name": "FOOD",
+            "budget": 0,
+            "discretionary": true,
+            "descriptions": []
+        },
+        {
+            "name": "OTHER",
+            "budget": 0,
+            "discretionary": true,
+            "descriptions": []
+        }
+    ]
+}
