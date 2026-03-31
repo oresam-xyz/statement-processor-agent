@@ -175,9 +175,11 @@ def learn_mapping(conn, description, category_name):
 
 
 def categorize(conn, transactions, statement_file):
-    # Check cache
+    # Check cache — compare against DB row count (not raw parsed count,
+    # which may include intra-file duplicates dropped by the UNIQUE constraint)
     cached = db.get_cached_categorizations(conn, statement_file)
-    if cached and len(cached) == len(transactions):
+    db_txn_count = len(db.get_transaction_ids_for_statement(conn, statement_file))
+    if cached and len(cached) == db_txn_count and db_txn_count > 0:
         sys.stdout.write(f"\x1b[90mUsing cached categories for {statement_file}\x1b[0m\n")
         return [{"category": c["category"], "confidence": c["confidence"], "resolved_via": c["resolved_via"]} for c in cached]
 

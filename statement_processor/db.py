@@ -74,6 +74,7 @@ def init_db(conn):
             "ollama_base_url": "http://localhost:11434",
             "ollama_model": "mistral:latest",
             "ollama_temperature": "0.3",
+            "skip_key": "Ctrl+C",
         }
         for key, value in defaults.items():
             conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)", (key, value))
@@ -277,3 +278,26 @@ def delete_asset(conn, name):
     cursor = conn.execute("DELETE FROM assets WHERE UPPER(name) = UPPER(?)", (name,))
     conn.commit()
     return cursor.rowcount
+
+
+def clear_all_assets(conn):
+    cursor = conn.execute("DELETE FROM assets")
+    conn.commit()
+    return cursor.rowcount
+
+
+def clear_all_transactions(conn):
+    conn.execute("DELETE FROM categorizations")
+    cursor = conn.execute("DELETE FROM transactions")
+    conn.commit()
+    return cursor.rowcount
+
+
+def clear_all_keywords(conn):
+    conn.execute("DELETE FROM category_keywords")
+    conn.commit()
+
+
+def get_all_settings(conn):
+    rows = conn.execute("SELECT key, value FROM settings ORDER BY key").fetchall()
+    return [dict(r) for r in rows]

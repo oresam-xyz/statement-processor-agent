@@ -9,7 +9,7 @@ from .commands import (
     list_transactions, search_transactions, show_category,
     show_top_expenses, show_timeline, show_unmatched,
     update_budget, add_category_cmd, export_report, _enrich_totals,
-    asset_handler, networth_handler,
+    asset_handler, networth_handler, reset_handler, settings_handler,
 )
 from .fuel import fuel_calculator
 
@@ -36,6 +36,8 @@ INTENTS = {
     "FUEL": "FUEL",
     "ASSET": "ASSET",
     "NETWORTH": "NETWORTH",
+    "RESET": "RESET",
+    "SETTINGS": "SETTINGS",
 }
 
 DIRECT_COMMANDS = {
@@ -64,6 +66,9 @@ DIRECT_COMMANDS = {
     "habits": "HABITS",
     "help": "HELP",
     "recategorize": "RECATEGORIZE",
+    "reset": "RESET",
+    "settings": "SETTINGS",
+    "setting": "SETTINGS",
 }
 
 
@@ -103,6 +108,8 @@ def classify_intent(conn, input_text):
 - FUEL: wants to calculate fuel costs, check petrol/diesel prices, or estimate trip costs
 - ASSET: wants to add, update, remove, or list assets/possessions/savings/investments (e.g. "I have a car worth 100k", "remove my savings account")
 - NETWORTH: wants to see total net worth, total asset value, or overall financial position
+- RESET: wants to reset, clear, or delete all transactions or assets
+- SETTINGS: wants to view or change app settings (e.g. salary, model, temperature)
 - HELP: asking what they can do, how to use this tool
 - LOAD: wants to load a different statement file""",
         },
@@ -183,6 +190,8 @@ def handle_query(input_text, ctx):
         "FUEL": lambda: fuel_calculator(args if not direct else args, ctx),
         "ASSET": lambda: asset_handler(args, ctx),
         "NETWORTH": lambda: networth_handler(ctx),
+        "RESET": lambda: reset_handler(args, ctx),
+        "SETTINGS": lambda: settings_handler(args, ctx),
     }
 
     handler = handlers.get(intent)
@@ -365,63 +374,91 @@ def compare_statements(ctx):
     return response
 
 
+def _extract_reclassify_parts(input_text):
+    """Try to extract merchant and category directly from user input using common patterns."""
+    import re
+    # Patterns like: "move X to Y", "X should be Y", "reclassify X as Y", "X to Y", "put X in Y"
+    patterns = [
+        r'(?:move|reclassify|put|change|set)\s+(?:any\s+)?(.+?)\s+(?:to|as|into|in|under)\s+(.+)',
+        r'(.+?)\s+(?:should\s+be|belongs?\s+(?:to|in|under)|goes?\s+(?:to|in|under))\s+(.+)',
+        r'(?:any\s+)?(.+?)\s+(?:to|as)\s+(.+)',
+    ]
+    for pattern in patterns:
+        m = re.search(pattern, input_text, re.IGNORECASE)
+        if m:
+            desc = re.sub(r'\b(?:transaction|transactions)\b', '', m.group(1), flags=re.IGNORECASE).strip()
+            category = m.group(2).strip().rstrip('.!').upper()
+            if desc and category:
+                return desc, category
+    return None, None
+
+
 def reclassify(input_text, ctx):
     categories = db.get_categories(ctx.conn)
     category_names = [c["name"] for c in categories]
 
-    messages = [
-        {
-            "role": "system",
-            "content": f"""Extract the merchant/description and target category from the user's reclassification request.
+    import re, json
+
+    # Try direct extraction first to avoid LLM mangling category names
+    description, upper_category = _extract_reclassify_parts(input_text)
+
+    if not description or not upper_category:
+        # Fall back to LLM for complex phrasing
+        messages = [
+            {
+                "role": "system",
+                "content": f"""Extract the merchant/description and target category from the user's reclassification request.
 Respond with ONLY valid JSON: {{"description": "<merchant keyword>", "category": "<CATEGORY_NAME>"}}
 Valid categories: {", ".join(category_names)}
-If the user mentions a category that doesn't exist, use the closest match or "OTHER".""",
-        },
-        {"role": "user", "content": input_text},
-    ]
+If the user mentions a category not in the list, return it exactly as they wrote it (uppercased).""",
+            },
+            {"role": "user", "content": input_text},
+        ]
 
-    import re, json
-    try:
-        response = ollama.chat(ctx.conn, messages, stream=False)
-        json_match = re.search(r"\{[\s\S]*\}", response)
-        if not json_match:
-            sys.stdout.write("\x1b[31mCouldn't parse reclassification request.\x1b[0m\n")
+        try:
+            response = ollama.chat(ctx.conn, messages, stream=False)
+            json_match = re.search(r"\{[\s\S]*\}", response)
+            if not json_match:
+                sys.stdout.write("\x1b[31mCouldn't parse reclassification request.\x1b[0m\n")
+                return
+
+            parsed = json.loads(json_match.group(0))
+            description = parsed["description"]
+            upper_category = parsed["category"].upper()
+        except Exception as e:
+            sys.stdout.write(f"\x1b[31mReclassification failed: {e}\x1b[0m\n")
             return
 
-        parsed = json.loads(json_match.group(0))
-        description = parsed["description"]
-        upper_category = parsed["category"].upper()
+    if upper_category not in category_names:
+        db.add_category(ctx.conn, upper_category, budget=0, discretionary=True)
+        categories = db.get_categories(ctx.conn)
+        category_names = [c["name"] for c in categories]
+        sys.stdout.write(f"\x1b[32mCreated new category \"{upper_category}\"\x1b[0m\n")
 
-        if upper_category not in category_names:
-            sys.stdout.write(f"\x1b[31mUnknown category \"{parsed['category']}\". Available: {', '.join(category_names)}\x1b[0m\n")
-            return
+    count = 0
+    desc_upper = description.upper()
+    txn_ids = db.get_transaction_ids_for_statement(ctx.conn, ctx.statement_file)
 
-        count = 0
-        desc_upper = description.upper()
-        txn_ids = db.get_transaction_ids_for_statement(ctx.conn, ctx.statement_file)
+    for i, txn in enumerate(ctx.transactions):
+        if desc_upper in txn["description"].upper():
+            if i < len(ctx.categorized_transactions):
+                ctx.categorized_transactions[i]["category"] = upper_category
+                ctx.categorized_transactions[i]["confidence"] = 1.0
+                ctx.categorized_transactions[i]["resolved_via"] = "user"
+                if i < len(txn_ids):
+                    db.update_categorization(ctx.conn, txn_ids[i], upper_category, 1.0, "user")
+                count += 1
 
-        for i, txn in enumerate(ctx.transactions):
-            if desc_upper in txn["description"].upper():
-                if i < len(ctx.categorized_transactions):
-                    ctx.categorized_transactions[i]["category"] = upper_category
-                    ctx.categorized_transactions[i]["confidence"] = 1.0
-                    ctx.categorized_transactions[i]["resolved_via"] = "user"
-                    if i < len(txn_ids):
-                        db.update_categorization(ctx.conn, txn_ids[i], upper_category, 1.0, "user")
-                    count += 1
+    if count == 0:
+        sys.stdout.write(f"\x1b[33mNo transactions matching \"{description}\" found.\x1b[0m\n")
+        return
 
-        if count == 0:
-            sys.stdout.write(f"\x1b[33mNo transactions matching \"{description}\" found.\x1b[0m\n")
-            return
+    learn_mapping(ctx.conn, description, upper_category)
 
-        learn_mapping(ctx.conn, description, upper_category)
+    totals = build_totals(ctx.transactions, ctx.categorized_transactions)
+    ctx.totals = _enrich_totals(totals, categories, ctx.month_progress_percent)
 
-        totals = build_totals(ctx.transactions, ctx.categorized_transactions)
-        ctx.totals = _enrich_totals(totals, categories, ctx.month_progress_percent)
-
-        sys.stdout.write(f"\x1b[32mMoved {count} transaction(s) matching \"{description}\" to {upper_category}\x1b[0m\n")
-    except Exception as e:
-        sys.stdout.write(f"\x1b[31mReclassification failed: {e}\x1b[0m\n")
+    sys.stdout.write(f"\x1b[32mMoved {count} transaction(s) matching \"{description}\" to {upper_category}\x1b[0m\n")
 
 
 def show_help():
@@ -451,6 +488,11 @@ def show_help():
   \x1b[36mreclassify\x1b[0m           — Move transactions to a different category
   \x1b[36massets\x1b[0m               — View all assets and net worth
   \x1b[36mrecategorize\x1b[0m         — Re-run transaction categorization
+  \x1b[36mreset transactions\x1b[0m   — Delete all transactions and categorizations
+  \x1b[36mreset assets\x1b[0m         — Delete all assets
+  \x1b[36mreset everything\x1b[0m     — Delete all data (transactions, assets, keywords)
+  \x1b[36msettings\x1b[0m             — View all settings
+  \x1b[36msettings <key> <val>\x1b[0m — Update a setting (e.g. "settings base_salary 35000")
   \x1b[36mexport\x1b[0m               — Save report to file
   \x1b[36mload <file>\x1b[0m          — Load a different statement file
 

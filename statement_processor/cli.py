@@ -30,10 +30,17 @@ def print_summary(ctx):
 
 
 def recategorize(ctx):
-    sys.stdout.write("\x1b[36mRe-categorizing transactions...\x1b[0m\n")
+    skip_key = db.get_setting(ctx.conn, "skip_key", "Ctrl+C")
+    sys.stdout.write(f"\x1b[36mRe-categorizing transactions...\x1b[0m \x1b[90m(press {skip_key} to skip)\x1b[0m\n")
 
     db.clear_categorizations_for_statement(ctx.conn, ctx.statement_file)
-    ctx.categorized_transactions = categorize(ctx.conn, ctx.transactions, ctx.statement_file)
+    try:
+        ctx.categorized_transactions = categorize(ctx.conn, ctx.transactions, ctx.statement_file)
+    except KeyboardInterrupt:
+        sys.stdout.write("\n\x1b[33m  Categorization skipped.\x1b[0m\n")
+        ctx.categorized_transactions = [
+            {"category": "OTHER", "confidence": 0.0} for _ in ctx.transactions
+        ]
 
     categories = db.get_categories(ctx.conn)
     totals = build_totals(ctx.transactions, ctx.categorized_transactions)
@@ -59,9 +66,17 @@ def load_new_statement(ctx, file_path=None):
     ctx.conversation_history = []
 
     sys.stdout.write(f"\x1b[36mLoaded {data['file_name']} ({len(data['transactions'])} transactions)\x1b[0m\n")
-    sys.stdout.write("\x1b[36mCategorizing...\x1b[0m\n")
 
-    ctx.categorized_transactions = categorize(ctx.conn, ctx.transactions, ctx.statement_file)
+    skip_key = db.get_setting(ctx.conn, "skip_key", "Ctrl+C")
+    sys.stdout.write(f"\x1b[36mCategorizing...\x1b[0m \x1b[90m(press {skip_key} to skip)\x1b[0m\n")
+
+    try:
+        ctx.categorized_transactions = categorize(ctx.conn, ctx.transactions, ctx.statement_file)
+    except KeyboardInterrupt:
+        sys.stdout.write("\n\x1b[33m  Categorization skipped.\x1b[0m\n")
+        ctx.categorized_transactions = [
+            {"category": "OTHER", "confidence": 0.0} for _ in ctx.transactions
+        ]
 
     categories = db.get_categories(ctx.conn)
     totals = build_totals(ctx.transactions, ctx.categorized_transactions)

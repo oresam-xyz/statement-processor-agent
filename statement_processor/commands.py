@@ -397,6 +397,68 @@ def networth_handler(ctx):
     sys.stdout.write(f"  \x1b[1m{'Total':<24}\x1b[0m \x1b[32m\x1b[1mR{net_worth:>11,.2f}\x1b[0m\n\n")
 
 
+def reset_handler(args, ctx):
+    words = args.strip().lower().split()
+    has_confirm = "confirm" in words
+    has_transactions = "transactions" in words
+    has_assets = "assets" in words
+
+    has_everything = "everything" in words or "all" in words
+
+    if has_everything and has_confirm:
+        txn_count = db.clear_all_transactions(ctx.conn)
+        asset_count = db.clear_all_assets(ctx.conn)
+        db.clear_all_keywords(ctx.conn)
+        sys.stdout.write(f"\x1b[32m  ✓ Deleted {txn_count} transactions, {asset_count} assets, and all learned keywords.\x1b[0m\n")
+    elif has_transactions and has_confirm:
+        count = db.clear_all_transactions(ctx.conn)
+        sys.stdout.write(f"\x1b[32m  ✓ Deleted {count} transactions and their categorizations.\x1b[0m\n")
+    elif has_assets and has_confirm:
+        count = db.clear_all_assets(ctx.conn)
+        sys.stdout.write(f"\x1b[32m  ✓ Deleted {count} assets.\x1b[0m\n")
+    elif has_everything:
+        sys.stdout.write("\x1b[33m  ⚠  This will delete ALL transactions, categorizations, assets, and learned keywords.\x1b[0m\n")
+        sys.stdout.write("  Type '\x1b[1mreset everything confirm\x1b[0m' to proceed.\n")
+    elif has_transactions:
+        sys.stdout.write("\x1b[33m  ⚠  This will delete ALL transactions and categorizations.\x1b[0m\n")
+        sys.stdout.write("  Type '\x1b[1mreset transactions confirm\x1b[0m' to proceed.\n")
+    elif has_assets:
+        sys.stdout.write("\x1b[33m  ⚠  This will delete ALL assets.\x1b[0m\n")
+        sys.stdout.write("  Type '\x1b[1mreset assets confirm\x1b[0m' to proceed.\n")
+    else:
+        sys.stdout.write("\x1b[33m  Usage: reset transactions | reset assets | reset everything\x1b[0m\n")
+
+
+def settings_handler(args, ctx):
+    # If args looks like natural language (>2 words), just show settings
+    word_count = len(args.strip().split())
+    if not args.strip() or word_count > 2:
+        settings = db.get_all_settings(ctx.conn)
+        if not settings:
+            sys.stdout.write("\x1b[33m  No settings found.\x1b[0m\n")
+            return
+        sys.stdout.write("\n\x1b[1m  Settings\x1b[0m\n\x1b[90m  ─────────────────────────────────────\x1b[0m\n")
+        for s in settings:
+            sys.stdout.write(f"  \x1b[36m{s['key']:<25}\x1b[0m {s['value']}\n")
+        sys.stdout.write("\n")
+        return
+
+    parts = args.strip().split(None, 1)
+    if len(parts) < 2:
+        sys.stdout.write("\x1b[33m  Usage: settings <key> <value>\x1b[0m\n")
+        return
+
+    key, value = parts
+    existing = db.get_all_settings(ctx.conn)
+    known_keys = {s["key"] for s in existing}
+    if key not in known_keys:
+        sys.stdout.write(f"\x1b[33m  Unknown setting '{key}'. Known settings: {', '.join(sorted(known_keys))}\x1b[0m\n")
+        return
+
+    db.set_setting(ctx.conn, key, value)
+    sys.stdout.write(f"\x1b[32m  ✓ Updated {key} = {value}\x1b[0m\n")
+
+
 def _enrich_totals(totals, categories, month_progress_pct):
     for t in totals:
         cat = next((c for c in categories if c["name"] == t["name"]), None)

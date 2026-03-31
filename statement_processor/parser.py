@@ -96,6 +96,16 @@ def load_statement(conn, statements_dir, base_salary, file_path=None):
 
     transactions = parse_csv(content)
 
+    # Deduplicate within the file (matches DB UNIQUE(date, amount, description) constraint)
+    seen = set()
+    deduped = []
+    for t in transactions:
+        key = (t["date"].isoformat(), t["amount"], t["description"])
+        if key not in seen:
+            seen.add(key)
+            deduped.append(t)
+    transactions = deduped
+
     # Insert into DB (dedup via UNIQUE constraint)
     new_count, dup_count = db.insert_transactions(conn, file_name, transactions)
 
